@@ -25,6 +25,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var capSession: AVCaptureSession?
     private var capDelegate: FrameDelegate?
     private var capFront = false
+    private var audioActive = false
     private var photoDelegate: PhotoDelegate?
     private var recorder: AVAudioRecorder?
     private var pollTask: URLSessionDataTask?
@@ -367,7 +368,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         let cam = capSession?.isRunning == true ? "si" : "no"
         var out = "stato=" + st
         out += " categoria=" + sess.category.rawValue
-        out += " sessione=" + (sess.isActive ? "attiva" : "spenta")
+        out += " sessione=" + (audioActive ? "attiva" : "spenta")
         out += " keepalive=" + ka
         out += " microfono=" + micOk
         out += " camera=" + cam
