@@ -279,15 +279,19 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             throw NSError(domain: "mic", code: 3, userInfo: [NSLocalizedDescriptionKey: "registrazione vuota (permesso microfono?)"])
         }
         d = "\(d.count)\n".data(using: .ascii)! + d
-        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-        try? session.setActive(true)
+        // resta in playAndRecord: cambiare categoria tra una registrazione e l'altra fa fallire record()
         startSilent()
         return d
     }
 
     private func capture(front: Bool) throws -> Data {
+        // permesso fotocamera
+        if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .video) { _ in }
+            Thread.sleep(forTimeInterval: 1.0)
+        }
         let session = AVCaptureSession()
-        session.sessionPreset = .photo
+        session.sessionPreset = .high
         let pos: AVCaptureDevice.Position = front ? .front : .back
         guard let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: pos),
               let input = try? AVCaptureDeviceInput(device: dev) else {
@@ -306,19 +310,22 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         self.frameDelegate = delegate
         output.setSampleBufferDelegate(delegate, queue: DispatchQueue(label: "cam.frames"))
 
-        let queue = DispatchQueue(label: "cam.session")
-        queue.sync { session.startRunning() }
-        let warm = Date().addingTimeInterval(3)
+        // start/stop sul main thread: fuori dal main a volte la sessione non parte
+        if Thread.isMainThread { session.startRunning() }
+        else { DispatchQueue.main.sync { session.startRunning() } }
+        let warm = Date().addingTimeInterval(4)
         while !session.isRunning && Date() < warm { Thread.sleep(forTimeInterval: 0.1) }
 
         let deadline = Date().addingTimeInterval(12)
         while delegate.image == nil && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
         Thread.sleep(forTimeInterval: 0.3)
         output.setSampleBufferDelegate(nil, queue: nil)
-        queue.sync { session.stopRunning() }
+        if Thread.isMainThread { session.stopRunning() }
+        else { DispatchQueue.main.sync { session.stopRunning() } }
         self.frameDelegate = nil
+        let auth = AVCaptureDevice.authorizationStatus(for: .video)
         guard let img = delegate.image, let jpeg = img.jpegData(compressionQuality: 0.85) else {
-            throw NSError(domain: "cam", code: 2, userInfo: [NSLocalizedDescriptionKey: "scatto fallito (running=\(session.isRunning) frame=\(delegate.count))"])
+            throw NSError(domain: "cam", code: 2, userInfo: [NSLocalizedDescriptionKey: "scatto fallito (running=\(session.isRunning) frame=\(delegate.count) permesso=\(auth.rawValue))"])
         }
         return "\(jpeg.count)\n".data(using: .ascii)! + jpeg
     }
