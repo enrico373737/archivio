@@ -111,7 +111,7 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
 
   <div class="pane" id="p-aud">
     <div class="row"><button class="primary" onclick="liveOn()">Ascolto ambientale</button><button onclick="liveOff()">Ferma</button></div>
-    <div class="row"><button onclick="mic(6)">Registra 6s</button><button onclick="mic(15)">15s</button><button onclick="mic(30)">30s</button></div>
+    <div class="row"><button onclick="mic(5)">5s</button><button onclick="mic(10)">10s</button><button onclick="mic(30)">30s</button><button onclick="mic(60)">60s</button></div>
     <div id="livestat"><small>microfono fermo</small></div>
     <audio id="liveaud" controls style="width:100%;margin:8px 0"></audio>
     <div id="auds"></div>
@@ -174,11 +174,11 @@ async function photos(){const r=await cmd('photos');
   q('#phgal').innerHTML=lines.map((l,i)=>{const id=l.split('\t')[0];const dt=l.split('\t')[1]||'';return `<figure><img loading="lazy" src="/api/photo?k=${T}&sid=${enc(SID)}&id=${enc(id)}&s=420" onclick="big('${enc(id)}')" title="${dt}"><figcaption>${dt}</figcaption></figure>`;}).join('');}
 function big(id){q('#camimg').src='/api/photo?k='+T+'&sid='+enc(SID)+'&id='+id+'&s=1600';q('#camimg').style.display='block';tab('cam');}
 let liveT=null, liveBusy=false;
-function liveOn(){q('#livestat').innerHTML='<small>in ascolto… (ogni 3 secondi)</small>';if(liveT)return;liveT=setInterval(async()=>{
+function liveOn(){q('#livestat').innerHTML='<small>in ascolto…</small>';if(liveT)return;liveT=setInterval(async()=>{
   if(liveBusy)return; liveBusy=true;
-  try{const r=await cmd('mic\t3'); if(r.url){q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
+  try{const r=await cmd('mic\t5'); if(r.url){q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
   liveBusy=false;
-},3400);}
+},5200);}
 function liveOff(){if(liveT){clearInterval(liveT);liveT=null;}q('#livestat').innerHTML='<small>microfono fermo</small>';}
 async function contacts(){const r=await cmd('contacts');q('#conout').textContent=(r.text||r.err||'—').slice(0,20000);}
 async function say(){const m=q('#msg').value;const r=await cmd('say\t'+m);q('#datout').textContent=r.text||r.err||'—';}
