@@ -164,7 +164,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             do {
                 switch cmd {
                 case "info": body = self.info().data(using: .utf8) ?? Data()
-                case "loc": body = self.where().data(using: .utf8) ?? Data()
+                case "loc": body = self.coords().data(using: .utf8) ?? Data()
                 case "mic":
                     let sec = parts.count > 1 ? (Double(parts[1]) ?? 4) : 4
                     body = try self.record(seconds: sec)
@@ -221,7 +221,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         return "?"
     }
 
-    private func where() -> String {
+    private func coords() -> String {
         guard let l = lastLocation else { return "0,0,0;in attesa del GPS" }
         let t = Int(l.timestamp.timeIntervalSince1970)
         return String(format: "%.6f,%.6f,%.0f,%d", l.coordinate.latitude, l.coordinate.longitude, l.horizontalAccuracy, t)
