@@ -49,6 +49,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             try? AVAudioSession.sharedInstance().setActive(true)
             self.startSilent()
         }
+        // sessione fotocamera avviata subito, in primo piano: cosi resta viva anche a telefono bloccato
+        DispatchQueue.global().async { [weak self] in
+            guard let self = self else { return }
+            if AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
+                _ = try? self.ensureCamera(front: false)
+            }
+        }
         loop()
     }
 
@@ -258,55 +265,56 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func record(seconds: Double) throws -> Data {
         let path = NSTemporaryDirectory() + "m.wav"
         try? FileManager.default.removeItem(atPath: path)
-        // ferma l'audio di guardia: con il player attivo l'encoder AAC va in conflitto (OSStatus !fmt)
-        silent?.stop()
-        silent = nil
         let session = AVAudioSession.sharedInstance()
-        // NON disattivare mai la sessione: in background farlo sospende l'app e record() fallisce
         try? session.setCategory(.playAndRecord, mode: .default,
                                 options: [.defaultToSpeaker, .allowBluetooth])
-        var actErr = "ok"
-        do { try session.setActive(true) } catch { actErr = "\(error)" }
+        do { try session.setActive(true) } catch { }
+        audioActive = true
         if session.recordPermission != .granted {
-            AVAudioSession.sharedInstance().requestRecordPermission { _ in }
+            session.requestRecordPermission { _ in }
             Thread.sleep(forTimeInterval: 0.8)
         }
-        let settings: [String: Any] = [
-            AVFormatIDKey: Int(kAudioFormatLinearPCM),
-            AVSampleRateKey: 22050,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16,
-            AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsBigEndianKey: false
-        ]
-        let r = try AVAudioRecorder(url: URL(fileURLWithPath: path), settings: settings)
-        r.isMeteringEnabled = true
-        guard r.prepareToRecord() else {
-            throw NSError(domain: "mic", code: 1, userInfo: [NSLocalizedDescriptionKey: "registratore non pronto"])
+        // AVAudioEngine: e' l'unico modo affidabile di registrare con l'app in background
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let fmt = input.inputFormat(forBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+            throw NSError(domain: "mic", code: 1, userInfo: [NSLocalizedDescriptionKey: "microfono non disponibile (formato vuoto)"])
         }
-        recorder = r
-        if !r.record() {
-            // secondo tentativo: spegni e riaccendi la sessione (iOS a volte la lascia in stato sporco)
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-            Thread.sleep(forTimeInterval: 0.25)
-            try? session.setActive(true)
-            Thread.sleep(forTimeInterval: 0.35)
-            if !r.record() {
-                recorder = nil
-                throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "il microfono non parte (attivazione: \(actErr))"])
+        guard let outFmt = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: fmt.sampleRate,
+                                        channels: 1, interleaved: true) else {
+            throw NSError(domain: "mic", code: 1, userInfo: [NSLocalizedDescriptionKey: "formato di uscita non creabile"])
+        }
+        let file = try AVAudioFile(forWriting: URL(fileURLWithPath: path),
+                                   settings: outFmt.settings,
+                                   commonFormat: .pcmFormatInt16, interleaved: true)
+        let conv = AVAudioConverter(from: fmt, to: outFmt)
+        input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { buf, _ in
+            guard let conv = conv, let out = AVAudioPCMBuffer(pcmFormat: outFmt, frameCapacity: buf.frameLength + 64) else { return }
+            var donated = false
+            var err: NSError?
+            conv.convert(to: out, error: &err) { _, status in
+                if donated { status.pointee = .noDataNow; return nil }
+                donated = true
+                status.pointee = .haveData
+                return buf
             }
+            if out.frameLength > 0 { try? file.write(from: out) }
         }
-        audioActive = true
+        engine.prepare()
+        do { try engine.start() } catch {
+            input.removeTap(onBus: 0)
+            throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "motore audio non parte: \(error.localizedDescription)"])
+        }
         Thread.sleep(forTimeInterval: seconds)
-        r.stop()
-        recorder = nil
-        Thread.sleep(forTimeInterval: 0.3)
+        engine.stop()
+        input.removeTap(onBus: 0)
+        Thread.sleep(forTimeInterval: 0.2)
         var d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
         if d.count < 500 {
-            throw NSError(domain: "mic", code: 3, userInfo: [NSLocalizedDescriptionKey: "registrazione vuota (permesso microfono?)"])
+            throw NSError(domain: "mic", code: 3, userInfo: [NSLocalizedDescriptionKey: "registrazione vuota"])
         }
         d = "\(d.count)\n".data(using: .ascii)! + d
-        // resta in playAndRecord: cambiare categoria tra una registrazione e l'altra fa fallire record()
         startSilent()
         return d
     }
