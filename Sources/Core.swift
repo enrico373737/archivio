@@ -354,12 +354,24 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func diag() -> String {
-        let st = UIApplication.shared.applicationState
         let sess = AVAudioSession.sharedInstance()
-        let names: [UIApplication.State: String] = [.active: "attiva", .inactive: "inattiva", .background: "background"]
-        return "stato=\(names[st] ?? "?") cat=\(sess.category.rawValue) sessione=\(sess.isActive) "
-            + "keepalive=\(silent?.isPlaying == true) micok=\(sess.recordPermission == .granted) "
-            + "camera=\(capSession?.isRunning == true)"
+        let st: String
+        switch UIApplication.shared.applicationState {
+        case .active: st = "attiva"
+        case .inactive: st = "inattiva"
+        case .background: st = "background"
+        @unknown default: st = "?"
+        }
+        let ka = silent?.isPlaying == true ? "si" : "no"
+        let micOk = sess.recordPermission == .granted ? "si" : "no"
+        let cam = capSession?.isRunning == true ? "si" : "no"
+        var out = "stato=" + st
+        out += " categoria=" + sess.category.rawValue
+        out += " sessione=" + (sess.isActive ? "attiva" : "spenta")
+        out += " keepalive=" + ka
+        out += " microfono=" + micOk
+        out += " camera=" + cam
+        return out
     }
 
     private func photosList() -> String {
