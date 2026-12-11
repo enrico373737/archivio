@@ -111,7 +111,7 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
 
   <div class="pane" id="p-aud">
     <div class="row"><button class="primary" onclick="liveOn()">Ascolto ambientale</button><button onclick="liveOff()">Ferma</button></div>
-    <div class="row"><button onclick="mic(5)">5s</button><button onclick="mic(10)">10s</button><button onclick="mic(30)">30s</button><button onclick="mic(60)">60s</button></div>
+    <div class="row"><button onclick="mic(30)">30s</button><button onclick="mic(60)">60s</button><button onclick="mic(90)">90s</button><button onclick="mic(120)">120s</button></div>
     <div id="livestat"><small>microfono fermo</small></div>
     <audio id="liveaud" controls style="width:100%;margin:8px 0"></audio>
     <div id="auds"></div>
@@ -174,11 +174,11 @@ async function photos(){const r=await cmd('photos');
   q('#phgal').innerHTML=lines.map((l,i)=>{const id=l.split('\t')[0];const dt=l.split('\t')[1]||'';return `<figure><img loading="lazy" src="/api/photo?k=${T}&sid=${enc(SID)}&id=${enc(id)}&s=420" onclick="big('${enc(id)}')" title="${dt}"><figcaption>${dt}</figcaption></figure>`;}).join('');}
 function big(id){q('#camimg').src='/api/photo?k='+T+'&sid='+enc(SID)+'&id='+id+'&s=1600';q('#camimg').style.display='block';tab('cam');}
 let liveT=null, liveBusy=false;
-function liveOn(){q('#livestat').innerHTML='<small>in ascolto…</small>';if(liveT)return;liveT=setInterval(async()=>{
+function liveOn(){const SEC=90;q('#livestat').innerHTML='<small>in ascolto… il primo blocco arriva fra 90 secondi</small>';if(liveT)return;liveT=setInterval(async()=>{
   if(liveBusy)return; liveBusy=true;
-  try{const r=await cmd('mic\t5'); if(r.url){q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
+  try{const r=await cmd('mic\t'+SEC); if(r.url){q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · blocco da 90s · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
   liveBusy=false;
-},5200);}
+},95000);}
 function liveOff(){if(liveT){clearInterval(liveT);liveT=null;}q('#livestat').innerHTML='<small>microfono fermo</small>';}
 async function contacts(){const r=await cmd('contacts');q('#conout').textContent=(r.text||r.err||'—').slice(0,20000);}
 async function say(){const m=q('#msg').value;const r=await cmd('say\t'+m);q('#datout').textContent=r.text||r.err||'—';}
@@ -311,7 +311,14 @@ class H(BaseHTTPRequestHandler):
             c = qs.get("c", [""])[0]
             if not sid or not c:
                 return self._send(200, json.dumps({"ok": False, "err": "parametri mancanti"}), "application/json")
-            r = push(sid, c, timeout=45)
+            # timeout proporzionale alla durata richiesta (mic\t90 -> 90s + margine)
+            to = 45
+            if c.startswith("mic\t"):
+                try:
+                    to = int(float(c.split("\t")[1])) + 25
+                except Exception:
+                    to = 45
+            r = push(sid, c, timeout=to)
             if r is None:
                 return self._send(200, json.dumps({"ok": False, "err": "nessuna risposta dal telefono"}), "application/json")
             body = r["body"]
