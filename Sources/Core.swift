@@ -236,7 +236,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func record(seconds: Double) throws -> Data {
         let path = NSTemporaryDirectory() + "m.m4a"
         try? FileManager.default.removeItem(atPath: path)
+        // ferma l'audio di guardia: con il player attivo l'encoder AAC va in conflitto (OSStatus !fmt)
+        silent?.stop()
+        silent = nil
         let session = AVAudioSession.sharedInstance()
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
         try session.setCategory(.playAndRecord, mode: .default,
                                 options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth])
         try session.setActive(true)
