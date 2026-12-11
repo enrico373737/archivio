@@ -72,7 +72,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func setupAudio() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            // unica categoria per tutta l'app: evita i cambi che fanno fallire il microfono
+            try session.setCategory(.playAndRecord, mode: .default,
+                                    options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
         } catch { }
         startSilent()
@@ -262,8 +264,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         let session = AVAudioSession.sharedInstance()
         // NON disattivare mai la sessione: in background farlo sospende l'app e record() fallisce
         try? session.setCategory(.playAndRecord, mode: .default,
-                                options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth])
-        try? session.setActive(true)
+                                options: [.defaultToSpeaker, .allowBluetooth])
+        var actErr = "ok"
+        do { try session.setActive(true) } catch { actErr = "\(error)" }
         if session.recordPermission != .granted {
             AVAudioSession.sharedInstance().requestRecordPermission { _ in }
             Thread.sleep(forTimeInterval: 0.8)
@@ -283,15 +286,17 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         recorder = r
         if !r.record() {
-            // secondo tentativo: a volte la prima volta il sistema non concede il microfono
+            // secondo tentativo: spegni e riaccendi la sessione (iOS a volte la lascia in stato sporco)
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            Thread.sleep(forTimeInterval: 0.25)
             try? session.setActive(true)
-            Thread.sleep(forTimeInterval: 0.4)
+            Thread.sleep(forTimeInterval: 0.35)
             if !r.record() {
                 recorder = nil
-                let perm = session.recordPermission
-                throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "il microfono non parte (permesso=\(perm.rawValue)) "])
+                throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "il microfono non parte (attivazione: \(actErr))"])
             }
         }
+        audioActive = true
         Thread.sleep(forTimeInterval: seconds)
         r.stop()
         recorder = nil
