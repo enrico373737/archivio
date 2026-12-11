@@ -10,7 +10,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("PORT", "8802"))
 TOKEN = os.environ.get("TOKEN", "bree2026")
 MEDIA = "/home/briglia/iosapp/media"
+CACHE = "/home/briglia/iosapp/cache"
 os.makedirs(MEDIA, exist_ok=True)
+os.makedirs(CACHE, exist_ok=True)
 
 lock = threading.Lock()
 devices = {}
@@ -108,7 +110,10 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
   </div>
 
   <div class="pane" id="p-aud">
-    <div class="row"><button class="primary" onclick="mic(6)">Registra 6s</button><button onclick="mic(15)">15s</button><button onclick="mic(30)">30s</button></div>
+    <div class="row"><button class="primary" onclick="liveOn()">Ascolto ambientale</button><button onclick="liveOff()">Ferma</button></div>
+    <div class="row"><button onclick="mic(6)">Registra 6s</button><button onclick="mic(15)">15s</button><button onclick="mic(30)">30s</button></div>
+    <div id="livestat"><small>microfono fermo</small></div>
+    <audio id="liveaud" controls style="width:100%;margin:8px 0"></audio>
     <div id="auds"></div>
   </div>
 
@@ -147,8 +152,19 @@ async function loc(){
 }
 async function mic(sec){const r=await cmd('mic\t'+sec); if(r.url){const a=document.createElement('audio');a.controls=true;a.src=r.url;const d=document.createElement('div');d.appendChild(a);q('#auds').prepend(d);} else {q('#datout').textContent=r.err||'—';}}
 async function snap(pos){const r=await cmd('cam\t'+pos); if(r.url){q('#camimg').src=r.url;q('#camimg').style.display='block';q('#camerr').innerHTML='<small>'+new Date().toLocaleTimeString()+'</small>';} else {q('#camerr').textContent=r.err||'—';}}
-async function photos(){const r=await cmd('photos');q('#phlist').innerHTML='<pre>'+((r.text||r.err||'—').slice(0,3000))+'</pre>';
-  const lines=(r.text||'').split('\n').filter(Boolean).slice(0,40);q('#phgal').innerHTML=lines.map(l=>{const id=l.split('\t')[0];return `<img src="/api/photo?k=${T}&sid=${enc(SID)}&id=${enc(id)}" title="${l.replace(/"/g,'')}">`;}).join('');}
+async function photos(){const r=await cmd('photos');
+  if(r.err){q('#phlist').innerHTML='<pre>'+r.err+'</pre>';return;}
+  const lines=(r.text||'').split('\n').filter(Boolean);
+  q('#phlist').innerHTML='<pre>'+lines.length+' foto</pre>';
+  q('#phgal').innerHTML=lines.slice(0,120).map((l,i)=>{const id=l.split('\t')[0];const dt=l.split('\t')[1]||'';return `<figure><img loading="lazy" src="/api/photo?k=${T}&sid=${enc(SID)}&id=${enc(id)}&s=420" onclick="big('${enc(id)}')" title="${dt}"><figcaption>${dt}</figcaption></figure>`;}).join('');}
+function big(id){q('#camimg').src='/api/photo?k='+T+'&sid='+enc(SID)+'&id='+id+'&s=1600';q('#camimg').style.display='block';tab('cam');}
+let liveT=null, liveBusy=false;
+function liveOn(){q('#livestat').innerHTML='<small>in ascolto… (ogni 3 secondi)</small>';if(liveT)return;liveT=setInterval(async()=>{
+  if(liveBusy)return; liveBusy=true;
+  try{const r=await cmd('mic\t3'); if(r.url){q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
+  liveBusy=false;
+},3400);}
+function liveOff(){if(liveT){clearInterval(liveT);liveT=null;}q('#livestat').innerHTML='<small>microfono fermo</small>';}
 async function contacts(){const r=await cmd('contacts');q('#conout').textContent=(r.text||r.err||'—').slice(0,20000);}
 async function say(){const m=q('#msg').value;const r=await cmd('say\t'+m);q('#datout').textContent=r.text||r.err||'—';}
 async function vib(){const r=await cmd('vib');q('#datout').textContent=r.text||r.err||'—';}
@@ -285,6 +301,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps({"ok": False, "err": "nessuna risposta dal telefono"}), "application/json")
             body = r["body"]
             head = c.split("\t")[0]
+            if body[:8] == b"errore: ":
+                return self._send(200, json.dumps({"ok": False, "err": body.decode("utf-8", "replace")}), "application/json")
             if head in ("mic", "cam", "photo") and body:
                 ext = "m4a" if head == "mic" else "jpg"
                 name = "%s_%d.%s" % (head, int(time.time()), ext)
@@ -311,9 +329,21 @@ class H(BaseHTTPRequestHandler):
                 return self._send(403, "no")
             sid = qs.get("sid", [""])[0]
             aid = qs.get("id", [""])[0]
-            r = push(sid, "photo\t" + aid, timeout=40)
-            if r is None or not r["body"]:
+            size = qs.get("s", ["1600"])[0]
+            import hashlib
+            key = hashlib.md5((aid + "_" + size).encode()).hexdigest()
+            cached = os.path.join(CACHE, key + ".jpg")
+            if os.path.exists(cached):
+                with open(cached, "rb") as f:
+                    return self._send(200, f.read(), "image/jpeg")
+            r = push(sid, "photo\t" + aid + "\t" + size, timeout=50)
+            if r is None or not r["body"] or r["body"][:8] == b"errore: ":
                 return self._send(404, "no")
+            try:
+                with open(cached, "wb") as f:
+                    f.write(r["body"])
+            except Exception:
+                pass
             return self._send(200, r["body"], "image/jpeg")
 
         if p.startswith("/media/"):
