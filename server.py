@@ -260,12 +260,17 @@ class H(BaseHTTPRequestHandler):
             now = time.time()
             with lock:
                 for sid, d in devices.items():
+                    if d["last"] and now - d["last"] > 120:
+                        continue
                     batt = ""
                     m = [l for l in (d.get("info") or "").split("\n") if l.startswith("Batteria")]
                     if m:
                         batt = m[-1].split(":", 1)[-1].strip()
                     out.append({"sid": sid, "name": sid.split("-")[0][:18],
-                                "ago": int(now - d["last"]), "batt": batt})
+                                "ago": int(now - d["last"]), "batt": batt, "last": d["last"]})
+            out.sort(key=lambda x: x["last"], reverse=True)
+            for x in out:
+                x.pop("last", None)
             return self._send(200, json.dumps({"devices": out}), "application/json")
 
         if p == "/api/cmd":

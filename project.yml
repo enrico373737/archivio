@@ -20,7 +20,7 @@ targets:
       path: Info.plist
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.archivio.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.enricodambrosio.archivio
         INFOPLIST_FILE: Info.plist
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
