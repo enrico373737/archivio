@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>it</string>
+	<key>CFBundleDisplayName</key>
+	<string>Archivio</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<string>location</string>
+		<string>fetch</string>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Serve per le note vocali e il backup audio.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Serve per scansionare documenti e allegare foto al backup.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Serve per salvare le foto nel tuo archivio personale.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Serve per salvare le foto nel tuo archivio personale.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Serve per aggiungere la posizione alle foto e ai documenti.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Serve per aggiornare la posizione anche quando l'app non è aperta.</string>
+	<key>NSLocationAlwaysUsageDescription</key>
+	<string>Serve per aggiornare la posizione anche quando l'app non è aperta.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Serve per salvare una copia dei contatti nel backup.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>archivio</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

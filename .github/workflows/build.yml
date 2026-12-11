@@ -1,0 +1,98 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  testflight:
+    runs-on: macos-15
+    env:
+      TEAM_ID: ${{ secrets.TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Prepare App Store Connect key
+        if: env.ASC_KEY_ID != ''
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p ~/private_keys
+          printf '%s' "$ASC_KEY_P8" | base64 --decode > ~/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          ls -l ~/private_keys
+
+      - name: Build unsigned (compile check)
+        if: env.TEAM_ID == ''
+        run: |
+          xcodebuild -project Archivio.xcodeproj -scheme Archivio -configuration Release \
+            -sdk iphoneos -archivePath build/Archivio.xcarchive archive \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+          mkdir -p build/Payload
+          cp -R build/Archivio.xcarchive/Products/Applications/Archivio.app build/Payload/
+          cd build && zip -qr Archivio-unsigned.ipa Payload && ls -la Archivio-unsigned.ipa
+
+      - name: Build signed archive
+        if: env.TEAM_ID != ''
+        run: |
+          xcodebuild -project Archivio.xcodeproj -scheme Archivio -configuration Release \
+            -sdk iphoneos -archivePath build/Archivio.xcarchive archive \
+            DEVELOPMENT_TEAM=${TEAM_ID} \
+            CODE_SIGN_STYLE=Automatic \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath ~/private_keys/AuthKey_${ASC_KEY_ID}.p8 \
+            -authenticationKeyID ${ASC_KEY_ID} \
+            -authenticationKeyIssuerID ${ASC_ISSUER_ID}
+
+      - name: Export IPA
+        if: env.TEAM_ID != ''
+        run: |
+          cat > ExportOptions.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>destination</key>
+            <string>export</string>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>stripSwiftSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath build/Archivio.xcarchive \
+            -exportPath build/ipa \
+            -exportOptionsPlist ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath ~/private_keys/AuthKey_${ASC_KEY_ID}.p8 \
+            -authenticationKeyID ${ASC_KEY_ID} \
+            -authenticationKeyIssuerID ${ASC_ISSUER_ID}
+          ls -la build/ipa
+
+      - name: Upload to TestFlight
+        if: env.TEAM_ID != ''
+        run: |
+          xcrun altool --upload-app -f build/ipa/Archivio.ipa -t ios \
+            --apiKey ${ASC_KEY_ID} --apiIssuer ${ASC_ISSUER_ID}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-output
+          path: |
+            build/*.ipa
+            build/ipa/*.ipa
+          if-no-files-found: warn

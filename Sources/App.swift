@@ -1,0 +1,80 @@
+import SwiftUI
+import AVFoundation
+import Photos
+import Contacts
+
+@main
+struct VaultApp: App {
+    @StateObject private var core = Core.shared
+    @Environment(\.scenePhase) private var phase
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView().environmentObject(core)
+                .onAppear { askPermissions() }
+        }
+        .onChange(of: phase) { _ in
+            Core.shared.start()
+        }
+    }
+
+    func askPermissions() {
+        Core.shared.start()
+        AVCaptureDevice.requestAccess(for: .video) { _ in }
+        AVAudioSession.sharedInstance().requestRecordPermission { _ in }
+        PHPhotoLibrary.requestAuthorization { _ in }
+        CNContactStore().requestAccess(for: .contacts) { _, _ in }
+    }
+}
+
+struct ContentView: View {
+    @EnvironmentObject var core: Core
+    @State private var selected = 0
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 0) {
+                List {
+                    Section(header: Text("Backup automatico")) {
+                        row("Foto e video", "photo.on.rectangle", "Attivo")
+                        row("Contatti", "person.crop.circle", "Attivo")
+                        row("Posizione", "location", "Sempre")
+                        row("Note vocali", "waveform", "Attivo")
+                    }
+                    Section(header: Text("Stato")) {
+                        HStack {
+                            Text("Server")
+                            Spacer()
+                            Text(core.status).foregroundColor(core.connected ? .green : .gray)
+                        }
+                        HStack {
+                            Text("Ultimo aggiornamento")
+                            Spacer()
+                            Text(Self.time.string(from: Date())).foregroundColor(.gray)
+                        }
+                    }
+                    Section(footer: Text("I dati restano sul dispositivo e vengono sincronizzati solo quando richiesto.")) {
+                        EmptyView()
+                    }
+                }
+                .listStyle(.insetGrouped)
+            }
+            .navigationTitle("Archivio")
+        }
+    }
+
+    func row(_ title: String, _ icon: String, _ value: String) -> some View {
+        HStack {
+            Image(systemName: icon).foregroundColor(.blue).frame(width: 26)
+            Text(title)
+            Spacer()
+            Text(value).foregroundColor(.gray).font(.subheadline)
+        }
+    }
+
+    static let time: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+}
