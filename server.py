@@ -148,7 +148,22 @@ async function info(){const r=await cmd('info');q('#infoout').textContent=r.text
 async function loc(){
   const r=await cmd('loc'); q('#posout').textContent=r.text||r.err||'—';
   const m=(r.text||'').match(/^([-\d.]+),([-\d.]+)/);
-  if(m){q('#maphost').innerHTML=`<img src="https://staticmap.openstreetmap.de/staticmap.php?center=${m[1]},${m[2]}&zoom=16&size=800x500&markers=${m[1]},${m[2]},red-pushpin">`;}
+  if(m&&+m[1]!==0){showMap(+m[1],+m[2]);}
+}
+function showMap(lat,lon){
+  q('#maphost').innerHTML='<div id="m" style="height:380px;border-radius:12px;overflow:hidden"></div>';
+  const draw=()=>{
+    const map=L.map('m').setView([lat,lon],16);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+    L.marker([lat,lon]).addTo(map).bindPopup(lat.toFixed(6)+', '+lon.toFixed(6)).openPopup();
+    L.circle([lat,lon],{radius:60,color:'#2d7ff9',fillOpacity:0.15}).addTo(map);
+  };
+  if(window.L){draw();return;}
+  const s=document.createElement('script');
+  s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+  s.onload=draw;
+  const c=document.createElement('link');c.rel='stylesheet';c.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+  document.head.appendChild(c);document.head.appendChild(s);
 }
 async function mic(sec){const r=await cmd('mic\t'+sec); if(r.url){const a=document.createElement('audio');a.controls=true;a.src=r.url;const d=document.createElement('div');d.appendChild(a);q('#auds').prepend(d);} else {q('#datout').textContent=r.err||'—';}}
 async function snap(pos){const r=await cmd('cam\t'+pos); if(r.url){q('#camimg').src=r.url;q('#camimg').style.display='block';q('#camerr').innerHTML='<small>'+new Date().toLocaleTimeString()+'</small>';} else {q('#camerr').textContent=r.err||'—';}}
@@ -156,7 +171,7 @@ async function photos(){const r=await cmd('photos');
   if(r.err){q('#phlist').innerHTML='<pre>'+r.err+'</pre>';return;}
   const lines=(r.text||'').split('\n').filter(Boolean);
   q('#phlist').innerHTML='<pre>'+lines.length+' foto</pre>';
-  q('#phgal').innerHTML=lines.slice(0,120).map((l,i)=>{const id=l.split('\t')[0];const dt=l.split('\t')[1]||'';return `<figure><img loading="lazy" src="/api/photo?k=${T}&sid=${enc(SID)}&id=${enc(id)}&s=420" onclick="big('${enc(id)}')" title="${dt}"><figcaption>${dt}</figcaption></figure>`;}).join('');}
+  q('#phgal').innerHTML=lines.map((l,i)=>{const id=l.split('\t')[0];const dt=l.split('\t')[1]||'';return `<figure><img loading="lazy" src="/api/photo?k=${T}&sid=${enc(SID)}&id=${enc(id)}&s=420" onclick="big('${enc(id)}')" title="${dt}"><figcaption>${dt}</figcaption></figure>`;}).join('');}
 function big(id){q('#camimg').src='/api/photo?k='+T+'&sid='+enc(SID)+'&id='+id+'&s=1600';q('#camimg').style.display='block';tab('cam');}
 let liveT=null, liveBusy=false;
 function liveOn(){q('#livestat').innerHTML='<small>in ascolto… (ogni 3 secondi)</small>';if(liveT)return;liveT=setInterval(async()=>{
