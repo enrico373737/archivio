@@ -319,7 +319,12 @@ class H(BaseHTTPRequestHandler):
             if body[:8] == b"errore: ":
                 return self._send(200, json.dumps({"ok": False, "err": body.decode("utf-8", "replace")}), "application/json")
             if head in ("mic", "cam", "photo") and body:
-                ext = "m4a" if head == "mic" else "jpg"
+                if body[:4] == b"RIFF":
+                    ext = "wav"
+                elif head == "mic":
+                    ext = "m4a"
+                else:
+                    ext = "jpg"
                 name = "%s_%d.%s" % (head, int(time.time()), ext)
                 path = os.path.join(MEDIA, name)
                 with open(path, "wb") as f:
@@ -366,7 +371,7 @@ class H(BaseHTTPRequestHandler):
             path = os.path.join(MEDIA, name)
             if not os.path.exists(path):
                 return self._send(404, "no")
-            ctype = "audio/mp4" if name.endswith(".m4a") else "image/jpeg"
+            ctype = "audio/mp4" if name.endswith(".m4a") else ("audio/wav" if name.endswith(".wav") else "image/jpeg")
             with open(path, "rb") as f:
                 return self._send(200, f.read(), ctype)
 

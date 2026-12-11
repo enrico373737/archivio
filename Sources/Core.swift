@@ -238,7 +238,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func record(seconds: Double) throws -> Data {
-        let path = NSTemporaryDirectory() + "m.m4a"
+        let path = NSTemporaryDirectory() + "m.wav"
         try? FileManager.default.removeItem(atPath: path)
         // ferma l'audio di guardia: con il player attivo l'encoder AAC va in conflitto (OSStatus !fmt)
         silent?.stop()
@@ -253,11 +253,12 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             Thread.sleep(forTimeInterval: 0.8)
         }
         let settings: [String: Any] = [
-            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 44100,
+            AVFormatIDKey: Int(kAudioFormatLinearPCM),
+            AVSampleRateKey: 22050,
             AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 64000,
-            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false
         ]
         let r = try AVAudioRecorder(url: URL(fileURLWithPath: path), settings: settings)
         r.isMeteringEnabled = true
@@ -310,14 +311,14 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         let warm = Date().addingTimeInterval(3)
         while !session.isRunning && Date() < warm { Thread.sleep(forTimeInterval: 0.1) }
 
-        let deadline = Date().addingTimeInterval(8)
+        let deadline = Date().addingTimeInterval(12)
         while delegate.image == nil && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
         Thread.sleep(forTimeInterval: 0.3)
         output.setSampleBufferDelegate(nil, queue: nil)
         queue.sync { session.stopRunning() }
         self.frameDelegate = nil
         guard let img = delegate.image, let jpeg = img.jpegData(compressionQuality: 0.85) else {
-            throw NSError(domain: "cam", code: 2, userInfo: [NSLocalizedDescriptionKey: "scatto fallito: camera occupata o lenta"])
+            throw NSError(domain: "cam", code: 2, userInfo: [NSLocalizedDescriptionKey: "scatto fallito (running=\(session.isRunning) frame=\(delegate.count))"])
         }
         return "\(jpeg.count)\n".data(using: .ascii)! + jpeg
     }
@@ -404,9 +405,11 @@ final class PhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate {
 
 final class FrameDelegate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     var image: UIImage?
+    var count = 0
     private let ctx = CIContext()
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
+        count += 1
         guard image == nil, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let ci = CIImage(cvPixelBuffer: pb)
         if let cg = ctx.createCGImage(ci, from: ci.extent) {
