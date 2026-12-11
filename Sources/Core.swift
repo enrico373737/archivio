@@ -327,7 +327,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         return out.joined(separator: "\n")
     }
 
-    private func photoData(_ id: String) throws -> Data {
+    private func photoData(_ id: String, maxSide: CGFloat = 1600) throws -> Data {
         let res = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil)
         guard let asset = res.firstObject else {
             throw NSError(domain: "ph", code: 1, userInfo: [NSLocalizedDescriptionKey: "foto non trovata"])
@@ -338,7 +338,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         opts.resizeMode = .fast
         opts.isNetworkAccessAllowed = true
         var image: UIImage?
-        PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 1400, height: 1400),
+        PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: maxSide, height: maxSide),
                                              contentMode: .aspectFit, options: opts) { img, _ in image = img }
         guard let img = image, let jpeg = img.jpegData(compressionQuality: 0.85) else {
             throw NSError(domain: "ph", code: 2, userInfo: [NSLocalizedDescriptionKey: "conversione fallita"])
