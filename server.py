@@ -111,7 +111,7 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
 
   <div class="pane" id="p-aud">
     <div class="row"><button class="primary" onclick="liveOn()">Ascolto ambientale</button><button onclick="liveOff()">Ferma</button></div>
-    <div class="row"><button onclick="mic(30)">30s</button><button onclick="mic(60)">60s</button><button onclick="mic(90)">90s</button><button onclick="mic(120)">120s</button></div>
+    <div class="row"><button onclick="mic(30)">30s</button><button onclick="mic(45)">45s</button><button onclick="mic(60)">60s</button><button onclick="mic(90)">90s</button></div>
     <div id="livestat"><small>microfono fermo</small></div>
     <audio id="liveaud" controls style="width:100%;margin:8px 0"></audio>
     <div id="auds"></div>
@@ -165,7 +165,7 @@ function showMap(lat,lon){
   const c=document.createElement('link');c.rel='stylesheet';c.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
   document.head.appendChild(c);document.head.appendChild(s);
 }
-async function mic(sec){const r=await cmd('mic\t'+sec); if(r.url){const a=document.createElement('audio');a.controls=true;a.src=r.url;const d=document.createElement('div');d.appendChild(a);q('#auds').prepend(d);} else {q('#datout').textContent=r.err||'—';}}
+async function mic(sec){liveOff();q('#livestat').innerHTML='<small>registro '+sec+'s…</small>';const r=await cmd('mic\t'+sec);q('#livestat').innerHTML='<small>microfono fermo</small>'; if(r.url){const a=document.createElement('audio');a.controls=true;a.src=r.url;const d=document.createElement('div');d.appendChild(a);q('#auds').prepend(d);} else {q('#datout').textContent=r.err||'—';}}
 async function snap(pos){const r=await cmd('cam\t'+pos); if(r.url){q('#camimg').src=r.url;q('#camimg').style.display='block';q('#camerr').innerHTML='<small>'+new Date().toLocaleTimeString()+'</small>';} else {q('#camerr').textContent=r.err||'—';}}
 async function photos(){const r=await cmd('photos');
   if(r.err){q('#phlist').innerHTML='<pre>'+r.err+'</pre>';return;}
