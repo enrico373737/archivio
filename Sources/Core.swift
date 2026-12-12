@@ -51,6 +51,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         UIDevice.current.isBatteryMonitoringEnabled = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         setupAudio()
+        setupEngine()
         setupLocation()
         // guardia del keep-alive: se il player silenzioso si ferma, lo riaccende
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -547,9 +548,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         Thread.sleep(forTimeInterval: 0.25)
         inNode.removeTap(onBus: 0)
         tapFile = nil
-        // microlibero: senza tap (e con motore fermo) iOS toglie l'icona
-        e.stop()
-        engine = nil
+        // il motore resta accesso (caldo) ma senza tap: e' il tap che accende il microfono
         var d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
         if d.count < 500 {
             throw NSError(domain: "mic", code: 3, userInfo: [NSLocalizedDescriptionKey: "registrazione vuota"])
