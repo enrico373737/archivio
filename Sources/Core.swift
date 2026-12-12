@@ -526,10 +526,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             engineError = "formato input vuoto"
             return
         }
-        input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
-            guard let self = self, self.recording, let f = self.tapFile else { return }
-            try? f.write(from: buf)
-        }
         e.prepare()
         do { try e.start() } catch {
             engineError = "start: " + error.localizedDescription
@@ -589,14 +585,29 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             }
             throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "motore audio non parte (motore: \(engineError); registratore: no)"])
         }
-        let fmt = e.inputNode.inputFormat(forBus: 0)
+        // formato letto ADESSO (dopo una chiamata puo cambiare): se e' vuoto aspettiamo
+        var fmt = e.inputNode.inputFormat(forBus: 0)
+        for _ in 0..<6 where fmt.sampleRate <= 0 || fmt.channelCount <= 0 {
+            try? session.setActive(true)
+            Thread.sleep(forTimeInterval: 0.3)
+            fmt = e.inputNode.inputFormat(forBus: 0)
+        }
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+            throw NSError(domain: "mic", code: 4, userInfo: [NSLocalizedDescriptionKey: "ingresso audio non disponibile"])
+        }
         let f = try AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: fmt.settings)
         tapFile = f
         recPath = path
+        let inNode = e.inputNode
+        inNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
+            guard let self = self, self.recording, let tf = self.tapFile else { return }
+            try? tf.write(from: buf)
+        }
         recording = true
         Thread.sleep(forTimeInterval: seconds)
         recording = false
         Thread.sleep(forTimeInterval: 0.25)
+        inNode.removeTap(onBus: 0)
         tapFile = nil
         var d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
         if d.count < 500 {
