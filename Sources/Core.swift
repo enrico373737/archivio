@@ -43,6 +43,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var tapReady = false
     private var micFix = ""
     private var lastBuf = Date.distantPast
+    private var zeroStreak = 0
+    private var lastZeroFix = Date.distantPast
     @Published var notes: [String] = []
 
     // ── registratore continuo a segmenti: il microfono resta "preso" dall'app,
@@ -416,6 +418,15 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         startSilent()
         NotificationCenter.default.addObserver(self, selector: #selector(onInterrupt(_:)),
                                               name: AVAudioSession.interruptionNotification, object: nil)
+        // il cambio di configurazione (bluetooth, cavo, schermo) lascia i nodi con
+        // formati vecchi: il tap riceve zeri finche' il motore non viene rifatto
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                              object: nil, queue: .main) { [weak self] _ in
+            guard let self = self else { return }
+            self.recLog("cambio configurazione motore")
+            self.micFix = "config cambiata"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.setupEngine() }
+        }
     }
 
     @discardableResult
@@ -812,12 +823,31 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             guard let ch = buf.floatChannelData?[0] else { return }
             let n = Int(buf.frameLength)
             if n <= 0 { return }
+            // controllo del silenzio digitale: iOS consegna buffer di zeri quando
+            // l'ingresso non e' realmente assegnato (es. dopo il blocco schermo)
+            var picco: Float = 0
+            for i in 0..<n { let v = abs(ch[i]); if v > picco { picco = v } }
+            let muto = picco < 0.0000005
             self.ringLock.lock()
             self.ring.append(Data(bytes: ch, count: n * 4))
             let maxBytes = Int(self.ringRate * 4 * 300)
             if self.ring.count > maxBytes { self.ring.removeFirst(self.ring.count - maxBytes) }
             self.ringLock.unlock()
             self.lastBuf = Date()
+            self.zeroStreak = muto ? self.zeroStreak + n : 0
+            if self.zeroStreak > Int(self.ringRate * 1.5), Date().timeIntervalSince(self.lastZeroFix) > 10 {
+                self.lastZeroFix = Date()
+                self.zeroStreak = 0
+                self.micFix = "zeri: ricostruisco"
+                self.recLog("buffer di zeri: ricostruisco il motore")
+                DispatchQueue.main.async {
+                    self.ringLock.lock(); self.ring.removeAll(); self.ringLock.unlock()
+                    // tentativo: riattiva la sessione (in background puo' fallire, ma se
+                    // riesce l'ingresso torna) e ricostruisce il motore
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    self.setupEngine()
+                }
+            }
         }
         e.prepare()
         do {
