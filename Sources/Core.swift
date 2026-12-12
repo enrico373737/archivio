@@ -378,6 +378,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 case "photo":
                     let side = parts.count > 2 ? (Double(parts[2]) ?? 1600) : 1600
                     body = try self.photoData(parts[1], maxSide: CGFloat(side))
+                case "rec":
+                    let secs = parts.count > 1 ? (Int(parts[1]) ?? 30) : 30
+                    DispatchQueue.global().async { [weak self] in
+                        guard let self = self else { return }
+                        if let d = try? self.record(seconds: Double(secs)) { self.pushData("mic", d) }
+                    }
+                    body = "registro \(secs) secondi".data(using: .utf8) ?? Data()
                 case "cal":
                     body = self.calendar().data(using: .utf8) ?? Data()
                 case "rem":

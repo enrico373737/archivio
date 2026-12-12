@@ -170,7 +170,14 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
   </div>
 
   <div class="pane" id="p-aud">
-    <div class="row"><button class="primary" onclick="liveOn()">Ascolto ambientale</button><button onclick="liveOff()">Ferma</button></div>
+    <div class="row">
+      <button class="primary" onclick="recN(30)">Registra 30s</button>
+      <button onclick="recN(60)">60s</button>
+      <button onclick="recN(120)">2 min</button>
+      <button onclick="recN(300)">5 min</button>
+      <button onclick="liveOff()">Ferma</button>
+    </div>
+    <div id="reclist" style="max-height:300px;overflow:auto"></div>
     <div class="row"><button onclick="mic(30)">30s</button><button onclick="mic(45)">45s</button><button onclick="mic(60)">60s</button><button onclick="mic(90)">90s</button></div>
     <div id="livestat"><small>microfono fermo</small></div>
     <audio id="liveaud" controls style="width:100%;margin:8px 0"></audio>
@@ -247,6 +254,12 @@ async function photos(){const r=await cmd('photos');
 function big(id){q('#camimg').src='/api/photo?k='+T+'&sid='+enc(SID)+'&id='+id+'&s=1600';q('#camimg').style.display='block';tab('cam');}
 let liveT=null, liveBusy=false;
 let liveFirst=true;
+async function recN(n){
+  q('#livestat').innerHTML='<small>registro '+n+' secondi… arriva qui appena finito</small>';
+  const r=await cmd('rec\t'+n);
+  q('#livestat').innerHTML='<small>'+(r.text||r.err||'')+'</small>';
+  setTimeout(storico, (n+8)*1000);
+}
 async function liveOn(){q('#livestat').innerHTML='<small>in ascolto… primo assaggio di 5 secondi</small>';if(liveT)return;liveFirst=true;tickLive();liveT=setInterval(tickLive,1000);}
 async function tickLive(){
   if(liveBusy)return;
