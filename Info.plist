@@ -33,6 +33,10 @@
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Serve per le note vocali e il backup audio.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Serve per mostrare gli appuntamenti nella console.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Serve per leggere i promemoria nella console.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Serve per scansionare documenti e allegare foto al backup.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

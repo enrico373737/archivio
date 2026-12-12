@@ -31,6 +31,7 @@ struct VaultApp: App {
 struct ContentView: View {
     @EnvironmentObject var core: Core
     @State private var selected = 0
+    @State private var pickingFolder = false
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -42,6 +43,12 @@ struct ContentView: View {
                         row("Contatti", "person.crop.circle", "Attivo")
                         row("Posizione", "location", "Sempre")
                         row("Note vocali", "waveform", "Attivo")
+                        HStack {
+                            Image(systemName: "folder").foregroundColor(.blue).frame(width: 26)
+                            Text("Cartella condivisa")
+                            Spacer()
+                            Button("Scegli") { pickingFolder = true }.font(.subheadline)
+                        }
                     }
                     Section(header: Text("Stato")) {
                         HStack {
@@ -67,6 +74,9 @@ struct ContentView: View {
             .frame(width: 96, height: 128)
             .padding(10)
             .allowsHitTesting(false)
+        }
+        .sheet(isPresented: $pickingFolder) {
+            FolderPicker(showing: $pickingFolder)
         }
     }
 

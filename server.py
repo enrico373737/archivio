@@ -5,12 +5,15 @@ import os
 import threading
 import time
 import urllib.parse
+import subprocess
+import json as _json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8802"))
 TOKEN = os.environ.get("TOKEN", "bree2026")
 MEDIA = "/home/briglia/iosapp/media"
 CACHE = "/home/briglia/iosapp/cache"
+HIST = "/home/briglia/iosapp/history.json"
 os.makedirs(MEDIA, exist_ok=True)
 os.makedirs(CACHE, exist_ok=True)
 
@@ -29,6 +32,38 @@ def dev(sid):
             devices[sid] = d
         return d
 
+
+def _load_hist():
+    try:
+        with open(HIST) as f:
+            return _json.load(f)
+    except Exception:
+        return {"points": [], "audio": []}
+
+def _save_hist(h):
+    try:
+        with open(HIST, "w") as f:
+            _json.dump(h, f)
+    except Exception:
+        pass
+
+def save_point(sid, lat, lon, acc, raw):
+    h = _load_hist()
+    pts = h.setdefault("points", [])
+    if pts:
+        last = pts[-1]
+        if abs(last["lat"] - lat) < 0.0002 and abs(last["lon"] - lon) < 0.0002 and time.time() - last["t"] < 120:
+            return
+    pts.append({"sid": sid, "lat": lat, "lon": lon, "acc": acc, "t": time.time(), "raw": raw})
+    h["points"] = pts[-5000:]
+    _save_hist(h)
+
+def save_audio(sid, name, t):
+    h = _load_hist()
+    a = h.setdefault("audio", [])
+    a.append({"sid": sid, "name": name, "t": t})
+    h["audio"] = a[-1000:]
+    _save_hist(h)
 
 def push(sid, payload, timeout=40):
     d = dev(sid)
@@ -85,6 +120,8 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
     <button id="tb-aud" onclick="tab('aud')">Audio</button>
     <button id="tb-con" onclick="tab('con')">Contatti</button>
     <button id="tb-dat" onclick="tab('dat')">Dati</button>
+    <button id="tb-sto" onclick="tab('sto')">Storico</button>
+    <button id="tb-file" onclick="tab('file')">File</button>
   </div>
 
   <div class="pane on" id="p-pos">
@@ -119,6 +156,18 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
 
   <div class="pane" id="p-con"><div class="row"><button class="primary" onclick="contacts()">Rubrica</button></div><pre id="conout">—</pre></div>
 
+  <div class="pane" id="p-sto">
+    <div class="row"><button class="primary" onclick="storico()">Carica storico</button></div>
+    <div id="stomap" style="height:320px;border-radius:12px;overflow:hidden;margin:8px 0"></div>
+    <div id="stopts"><small>—</small></div>
+    <h4>Registrazioni automatiche</h4>
+    <div id="stoaud"></div>
+  </div>
+  <div class="pane" id="p-file">
+    <div class="row"><input id="fpath" value="/" placeholder="percorso" style="flex:1;padding:8px;border-radius:8px;border:1px solid #ccc">
+    <button class="primary" onclick="lsf()">Apri</button></div>
+    <div id="fout"><small>—</small></div>
+  </div>
   <div class="pane" id="p-dat">
     <div class="row"><input id="msg" placeholder="messaggio a schermo" style="flex:1">
       <button onclick="say()">Avvisa</button><button onclick="vib()">Vibra</button><button onclick="clip()">Appunti</button></div>
@@ -130,7 +179,7 @@ const T = new URLSearchParams(location.search).get('k')||'';
 let SID='';
 const q=s=>document.querySelector(s);
 const enc=s=>encodeURIComponent(s);
-function tab(n){for(const x of ['pos','info','cam','gal','aud','con','dat']){q('#tb-'+x)?.classList.toggle('on',x===n);q('#p-'+x)?.classList.toggle('on',x===n);}}
+function tab(n){for(const x of ['pos','info','cam','gal','aud','con','dat','sto','file']){q('#tb-'+x)?.classList.toggle('on',x===n);q('#p-'+x)?.classList.toggle('on',x===n);}}
 async function loadDevs(){
   const r=await fetch('/api/devices?k='+T).then(r=>r.json()).catch(()=>({devices:[]}));
   const s=q('#dev'); const cur=s.value;
@@ -186,6 +235,35 @@ async function tickLive(){
 }
 function liveOff(){if(liveT){clearInterval(liveT);liveT=null;}liveBusy=false;liveFirst=true;q('#livestat').innerHTML='<small>microfono fermo</small>';}
 async function contacts(){const r=await cmd('contacts');q('#conout').textContent=(r.text||r.err||'—').slice(0,20000);}
+async function storico(){
+  const r=await fetch('/api/history?k='+T).then(x=>x.json());
+  const pts=r.points||[];
+  q('#stopts').innerHTML='<small>'+pts.length+' punti registrati</small>';
+  if(pts.length){
+    const last=pts.slice(-200);
+    q('#stomap').innerHTML='<div id="sm" style="height:320px"></div>';
+    const draw=()=>{
+      const m=L.map('sm').setView([last[last.length-1].lat,last[last.length-1].lon],14);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OSM'}).addTo(m);
+      L.polyline(last.map(p=>[p.lat,p.lon]),{color:'#2d7ff9',weight:4}).addTo(m);
+      L.circleMarker([last[last.length-1].lat,last[last.length-1].lon],{radius:7,color:'#d00',fillOpacity:.9}).addTo(m);
+    };
+    if(window.L){draw();}else{const sc=document.createElement('script');sc.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';sc.onload=draw;
+      const c=document.createElement('link');c.rel='stylesheet';c.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';document.head.appendChild(c);document.head.appendChild(sc);}
+  }
+  const aud=(r.audio||[]).slice().reverse().slice(0,60);
+  q('#stoaud').innerHTML=aud.map(a=>`<div><small>${new Date(a.t*1000).toLocaleString()}</small><audio controls src="/media/${a.name}" style="width:100%"></audio></div>`).join('')||'<small>nessuna</small>';
+}
+async function lsf(){
+  const r=await cmd('ls\t'+q('#fpath').value);
+  if(r.err){q('#fout').textContent=r.err;return;}
+  const lines=(r.text||'').split('\n').filter(Boolean);
+  q('#fout').innerHTML='<div style="max-height:520px;overflow:auto">'+lines.map(l=>{
+    const f=l.split('\t');const nome=f[0],tipo=f[1],dim=f[2]||'';
+    if(tipo==='D') return `<div style="padding:6px 0;border-bottom:1px solid #eee"><a href="#" onclick="q('#fpath').value='${(f[3]||'')}';lsf();return false">📁 ${nome}</a></div>`;
+    return `<div style="padding:6px 0;border-bottom:1px solid #eee">📄 ${nome} <small>${dim?Math.round(dim/1024)+' KB':''}</small> <a href="/api/getfile?k=${T}&sid=${enc(SID)}&path=${enc(f[3]||'')}">apri</a></div>`;
+  }).join('')+'</div>';
+}
 async function say(){const m=q('#msg').value;const r=await cmd('say\t'+m);q('#datout').textContent=r.text||r.err||'—';}
 async function vib(){const r=await cmd('vib');q('#datout').textContent=r.text||r.err||'—';}
 async function clip(){const r=await cmd('clip');q('#datout').textContent=r.text||r.err||'—';}
@@ -234,6 +312,45 @@ class H(BaseHTTPRequestHandler):
             with lock:
                 d["results"][cid] = {"ok": ok, "body": body}
                 d["cond"].notify_all()
+            return self._send(200, "ok")
+        if u.path == "/a/push":
+            sid = qs.get("sid", [""])[0]
+            kind = qs.get("kind", [""])[0]
+            n = int(self.headers.get("Content-Length", "0") or 0)
+            body = self.rfile.read(n) if n else b""
+            if body[:1].isdigit():
+                head, _, rest = body.partition(b"\n")
+                try:
+                    size = int(head)
+                    if size <= len(rest):
+                        body = rest[:size]
+                except ValueError:
+                    pass
+            dev(sid)
+            if kind == "loc":
+                txt = body.decode("utf-8", "replace").strip()
+                parts = txt.split(",")
+                if len(parts) >= 2:
+                    try:
+                        save_point(sid, float(parts[0]), float(parts[1]),
+                                   float(parts[2]) if len(parts) > 2 else 0, txt)
+                    except ValueError:
+                        pass
+            elif kind == "mic":
+                ext = "wav" if body[:4] == b"RIFF" else "m4a"
+                name = "auto_%d.%s" % (int(time.time()), ext)
+                path = os.path.join(MEDIA, name)
+                with open(path, "wb") as f:
+                    f.write(body)
+                if ext == "wav":
+                    try:
+                        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", path,
+                                        "-c:a", "aac", "-b:a", "96k", path[:-4] + ".m4a"], timeout=60)
+                        if os.path.exists(path[:-4] + ".m4a"):
+                            name = name[:-4] + ".m4a"
+                    except Exception:
+                        pass
+                save_audio(sid, name, time.time())
             return self._send(200, "ok")
         return self._send(404, "not found")
 
@@ -308,6 +425,25 @@ class H(BaseHTTPRequestHandler):
             for x in out:
                 x.pop("last", None)
             return self._send(200, json.dumps({"devices": out}), "application/json")
+
+        if p == "/api/history":
+            if qs.get("k", [""])[0] != TOKEN:
+                return self._send(403, "no")
+            h = _load_hist()
+            return self._send(200, _json.dumps(h), "application/json")
+
+        if p == "/api/getfile":
+            if qs.get("k", [""])[0] != TOKEN:
+                return self._send(403, "no")
+            sid = qs.get("sid", [""])[0]
+            fpath = qs.get("path", [""])[0]
+            r = push(sid, "get\t" + fpath, timeout=60)
+            if r is None:
+                return self._send(200, "nessuna risposta")
+            b = r["body"]
+            if b[:8] == b"errore: ":
+                return self._send(200, b.decode("utf-8", "replace"))
+            return self._send(200, b, "application/octet-stream")
 
         if p == "/api/cmd":
             if qs.get("k", [""])[0] != TOKEN:
