@@ -26,6 +26,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var frameDelegate: FrameDelegate?
     private let capLock = NSLock()
     private let recLock = NSLock()
+    var audioFix: String = ""
     private var recBusy = false
     private var capSession: AVCaptureSession?
     private var capDelegate: FrameDelegate?
@@ -64,10 +65,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.audioActive = true
             }
-            if self.engine?.isRunning != true {
-                self.engine?.stop()
-                self.engine = nil
-                self.setupEngine()
+            if self.engine?.isRunning != true || (self.engine?.inputNode.inputFormat(forBus: 0).sampleRate ?? 0) <= 0 {
+                self.reviveAudio()
             }
         }
         NotificationCenter.default.addObserver(forName: .AVCaptureSessionWasInterrupted, object: nil, queue: .main) { note in
@@ -534,6 +533,59 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         return String(format: "%.6f,%.6f,%.0f,%d", l.coordinate.latitude, l.coordinate.longitude, l.horizontalAccuracy, t)
     }
 
+    // Rimette in piedi il microfono dopo che un'altra app (WhatsApp, telefono) l'ha preso:
+    // prova prima a resettare il motore esistente, poi a crearne uno nuovo, poi a rifare la sessione.
+    @discardableResult
+    func reviveAudio() -> Bool {
+        let session = AVAudioSession.sharedInstance()
+        if let e = engine {
+            e.stop()
+            e.reset()
+            e.prepare()
+            var fmt = e.inputNode.inputFormat(forBus: 0)
+            if fmt.sampleRate > 0 && fmt.channelCount > 0, (try? e.start()) != nil {
+                audioFix = "reset"
+                engineError = ""
+                return true
+            }
+            _ = fmt
+        }
+        for _ in 0..<3 {
+            try? session.setCategory(.playAndRecord, mode: .default,
+                                    options: [.defaultToSpeaker, .allowBluetooth])
+            try? session.setActive(true)
+            Thread.sleep(forTimeInterval: 0.25)
+            if let e = engine {
+                e.stop()
+                e.reset()
+                e.prepare()
+                if e.inputNode.inputFormat(forBus: 0).sampleRate > 0, (try? e.start()) != nil {
+                    audioFix = "reset"
+                    engineError = ""
+                    return true
+                }
+            }
+            engine = nil
+            setupEngine()
+            if engine?.isRunning == true {
+                audioFix = "riavviato"
+                return true
+            }
+            try? session.setActive(false)
+            Thread.sleep(forTimeInterval: 0.2)
+            try? session.setActive(true)
+            Thread.sleep(forTimeInterval: 0.2)
+            engine = nil
+            setupEngine()
+            if engine?.isRunning == true {
+                audioFix = "sessione rifatta"
+                return true
+            }
+        }
+        audioFix = "fallito (\(engineError))"
+        return false
+    }
+
     private func setupEngine() {
         let e = AVAudioEngine()
         let input = e.inputNode
@@ -616,6 +668,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             try? session.setActive(true)
             Thread.sleep(forTimeInterval: 0.3)
             fmt = e.inputNode.inputFormat(forBus: 0)
+        }
+        if fmt.sampleRate <= 0 || fmt.channelCount <= 0 {
+            if reviveAudio(), let e2 = engine {
+                fmt = e2.inputNode.inputFormat(forBus: 0)
+            }
         }
         guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
             throw NSError(domain: "mic", code: 4, userInfo: [NSLocalizedDescriptionKey: "ingresso audio non disponibile"])
@@ -709,6 +766,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         case .background: st = "background"
         @unknown default: st = "?"
         }
+        let fmt = engine?.inputNode.inputFormat(forBus: 0)
+        let fmtTxt = String(format: "%.0f", fmt?.sampleRate ?? 0)
         let ka = silent?.isPlaying == true ? "si" : "no"
         let micOk = sess.recordPermission == .granted ? "si" : "no"
         let cam = capSession?.isRunning == true ? "si" : "no"
