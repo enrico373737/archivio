@@ -37,16 +37,27 @@ final class PiPManager: NSObject {
 
     func start() { start(retry: 0) }
 
-    private func start(retry: Int) {
+    func start(retry: Int) {
         guard let c = controller else { return }
         if c.isPictureInPictureActive { return }
         if c.isPictureInPicturePossible {
+            lastError = ""
             c.startPictureInPicture()
             return
         }
-        guard retry < 60 else { return }
+        guard retry < 40 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.start(retry: retry + 1)
+        }
+    }
+
+    // riprova dopo un fallimento, mentre l'app e' ancora in primo piano
+    func retrySoft(_ n: Int) {
+        guard n > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self = self, !self.active else { return }
+            if self.possible { self.controller?.startPictureInPicture() }
+            else { self.retrySoft(n - 1) }
         }
     }
 }
@@ -56,6 +67,7 @@ extension PiPManager: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {}
     func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
         lastError = error.localizedDescription
+        retrySoft(8)
     }
 }
 

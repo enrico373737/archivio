@@ -396,9 +396,10 @@ class H(BaseHTTPRequestHandler):
             d = dev(sid)
             with lock:
                 d["last"] = time.time()
-                _last_save[0] = _last_save[0] + 1
+                _last_save[0] += 1
                 if time.time() - _last_save[1] > 30:
-                    _last_save = [0, time.time()]
+                    _last_save[0] = 0
+                    _last_save[1] = time.time()
                     _save_devices()
             end = time.time() + min(float(qs.get("wait", ["20"])[0] or 20), 30)
             lines = []

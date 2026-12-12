@@ -14,6 +14,9 @@ struct VaultApp: App {
                 .onAppear { askPermissions() }
         }
         .onChange(of: phase) { nuovo in
+            if nuovo == .active {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { PiPManager.shared.start() }
+            }
             if nuovo == .inactive { PiPManager.shared.start() }
             Core.shared.start()
         }
