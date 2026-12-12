@@ -57,6 +57,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             if self.silent?.isPlaying != true { self.startSilent() }
+            if self.engine?.isRunning != true {
+                self.engine?.stop()
+                self.engine = nil
+                self.setupEngine()
+            }
         }
         NotificationCenter.default.addObserver(forName: .AVCaptureSessionWasInterrupted, object: nil, queue: .main) { note in
             let r = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int) ?? -1
@@ -255,7 +260,28 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     @objc private func onInterrupt(_ n: Notification) {
-        startSilent()
+        let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) ?? 0
+        if type == AVAudioSession.InterruptionType.ended.rawValue {
+            // fine chiamata (o altra app che ha liberato l'audio): riprendi da solo
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let self = self else { return }
+                try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
+                                                               options: [.defaultToSpeaker, .allowBluetooth])
+                try? AVAudioSession.sharedInstance().setActive(true)
+                self.startSilent()
+                if self.engine?.isRunning != true {
+                    self.engine?.stop()
+                    self.engine = nil
+                    self.setupEngine()
+                }
+                DispatchQueue.main.async { self.lastError = "" }
+                NSLog("Archivio: audio ripristinato dopo interruzione")
+            }
+        } else {
+            // inizio chiamata: iOS mette in pausa l'audio. Lo diciamo e aspettiamo la fine
+            DispatchQueue.main.async { self.lastError = "audio in pausa (chiamata)" }
+            startSilent()
+        }
     }
 
     // MARK: - location
