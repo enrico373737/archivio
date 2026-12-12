@@ -110,7 +110,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private func calendar() -> String {
         let st = EKEventStore.authorizationStatus(for: .event)
-        if st == .notDetermined { store.requestFullAccessToEvents { _, _ in } }
+        if st == .notDetermined {
+            if #available(iOS 17.0, *) { store.requestFullAccessToEvents { _, _ in } }
+            else { store.requestAccess(to: .event) { _, _ in } }
+        }
         let cal = NSCalendar.current
         let start = Date()
         let end = cal.date(byAdding: .day, value: 7, to: start) ?? start
@@ -126,7 +129,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private func reminders() -> String {
         let st = EKEventStore.authorizationStatus(for: .reminder)
-        if st == .notDetermined { store.requestFullAccessToReminders { _, _ in } }
+        if st == .notDetermined {
+            if #available(iOS 17.0, *) { store.requestFullAccessToReminders { _, _ in } }
+            else { store.requestAccess(to: .reminder) { _, _ in } }
+        }
         let p = store.predicateForReminders(in: nil)
         var out: [String] = []
         let sem = DispatchSemaphore(value: 0)
