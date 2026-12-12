@@ -59,10 +59,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         setupEngine()
         // sessione fotocamera avviata subito, in primo piano: cosi resta viva anche a telefono bloccato
-        DispatchQueue.global().async { [weak self] in
-            guard let self = self else { return }
-            if AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
-                _ = try? self.ensureCamera(front: false)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self,
+                  AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+            if let (s, _) = try? self.ensureCamera(front: false), !s.isRunning {
+                s.startRunning()
             }
         }
         loop()
