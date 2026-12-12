@@ -774,7 +774,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         var out = "stato=" + st
         out += " categoria=" + sess.category.rawValue
         out += " sessione=" + (audioActive ? "attiva" : "spenta")
-        out += " keepalive=" + ka
+        let fmtIn = engine?.inputNode.inputFormat(forBus: 0)
+        out += " keepalive=" + ka + " formato=" + String(format: "%.0f", fmtIn?.sampleRate ?? 0) + " fix=" + audioFix
         out += " microfono=" + micOk
         out += " camera=" + cam
         out += " pip=" + (PiPManager.shared.ready ? "pronto" : "no")
