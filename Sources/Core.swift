@@ -16,7 +16,7 @@ let PANEL_KEY = "bree2026"
 
 var CrashPath = ""
 
-final class Core: NSObject, ObservableObject, CLLocationManagerDelegate, CXProviderDelegate {
+final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     static let shared = Core()
 
     @Published var status: String = "pronto"
@@ -189,7 +189,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate, CXProvi
         UIDevice.current.isBatteryMonitoringEnabled = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         installCrashLogger()
-        startCallKit()
         setupAudio()
         startContinuous()
         setupEngine()
@@ -549,6 +548,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate, CXProvi
                 self.startSilent()
                 // riprende la registrazione interrotta dalla chiamata
                 if self.recorder?.isRecording != true { self.recorder?.record() }
+                // e riavvia il registratore continuo: e' quello che tiene viva l'app
+                if self.contRec?.isRecording != true { self.startContinuous() }
                 if self.engine?.isRunning != true {
                     self.engine?.stop()
                     self.engine = nil
@@ -560,6 +561,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate, CXProvi
         } else {
             // inizio chiamata: iOS mette in pausa l'audio. Lo diciamo e aspettiamo la fine
             DispatchQueue.main.async { self.lastError = "audio in pausa (chiamata)" }
+            recLog("interruzione iniziata")
             recorder?.pause()
             startSilent()
         }
