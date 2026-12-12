@@ -28,6 +28,12 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private let recLock = NSLock()
     var audioFix: String = ""
     private var recBusy = false
+    @Published var notes: [String] = []
+    func addNote(seconds: Int) {
+        let f = DateFormatter(); f.dateFormat = "dd/MM HH:mm:ss"
+        notes.insert("\(f.string(from: Date())) - \(seconds)s", at: 0)
+        if notes.count > 60 { notes.removeLast() }
+    }
     private var recorder: AVAudioRecorder?
     private var capSession: AVCaptureSession?
     private var capDelegate: FrameDelegate?
@@ -42,7 +48,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     var folderRoot: URL?
     private var lastPush = 0.0
     private var photoDelegate: PhotoDelegate?
-    private var recorder: AVAudioRecorder?
     private var pollTask: URLSessionDataTask?
     private var busy = false
     private var lastLocation: CLLocation?
