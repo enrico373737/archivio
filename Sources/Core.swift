@@ -471,13 +471,22 @@ final class PhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate {
 final class FrameDelegate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     var image: UIImage?
     var count = 0
-    private let ctx = CIContext()
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         count += 1
         guard image == nil, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let ci = CIImage(cvPixelBuffer: pb)
-        if let cg = ctx.createCGImage(ci, from: ci.extent) {
+        // conversione su CPU: in background iOS blocca il rendering su GPU (Metal)
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        let w = CVPixelBufferGetWidth(pb)
+        let h = CVPixelBufferGetHeight(pb)
+        let row = CVPixelBufferGetBytesPerRow(pb)
+        guard let base = CVPixelBufferGetBaseAddress(pb), w > 0, h > 0 else { return }
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        if let ctx = CGContext(data: base, width: w, height: h, bitsPerComponent: 8,
+                              bytesPerRow: row, space: cs, bitmapInfo: info),
+           let cg = ctx.makeImage() {
             image = UIImage(cgImage: cg)
         }
     }
