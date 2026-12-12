@@ -9,7 +9,7 @@ import CoreImage
 import UserNotifications
 import EventKit
 
-let BRIDGE = "https://archiviobree.loca.lt"
+let BRIDGE = "https://brad-herself-united-cdt.trycloudflare.com"
 let PANEL_KEY = "bree2026"
 
 final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
