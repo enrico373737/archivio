@@ -33,7 +33,6 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            PiPLayerView().frame(width: 72, height: 96).padding(8)
             NavigationView {
             VStack(spacing: 0) {
                 List {
@@ -63,6 +62,10 @@ struct ContentView: View {
             }
             .navigationTitle("Archivio")
         }
+        PiPLayerView()
+            .frame(width: 96, height: 128)
+            .padding(10)
+            .allowsHitTesting(false)
         }
     }
 

@@ -12,6 +12,7 @@ final class PiPManager: NSObject {
     private var controller: AVPictureInPictureController?
     private(set) var ready = false
     var active: Bool { controller?.isPictureInPictureActive ?? false }
+    var possible: Bool { controller?.isPictureInPicturePossible ?? false }
 
     @MainActor
     func setup() {
@@ -33,9 +34,19 @@ final class PiPManager: NSObject {
         if layer.isReadyForMoreMediaData { layer.enqueue(sb) }
     }
 
-    func start() {
-        guard let c = controller, c.isPictureInPicturePossible, !c.isPictureInPictureActive else { return }
-        c.startPictureInPicture()
+    func start() { start(retry: 0) }
+
+    private func start(retry: Int) {
+        guard let c = controller else { return }
+        if c.isPictureInPictureActive { return }
+        if c.isPictureInPicturePossible {
+            c.startPictureInPicture()
+            return
+        }
+        guard retry < 8 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.start(retry: retry + 1)
+        }
     }
 }
 

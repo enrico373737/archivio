@@ -414,6 +414,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         out += " camera=" + cam
         out += " pip=" + (PiPManager.shared.ready ? "pronto" : "no")
         out += " pipattivo=" + (PiPManager.shared.active ? "si" : "no")
+        out += " pippossibile=" + (PiPManager.shared.possible ? "si" : "no")
         out += " build=" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
         return out
     }
