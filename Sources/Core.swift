@@ -9,7 +9,7 @@ import CoreImage
 import UserNotifications
 import EventKit
 
-let BRIDGE = "https://gloves-modules-leave-whale.trycloudflare.com"
+let BRIDGE = "https://archiviobree.loca.lt"
 let PANEL_KEY = "bree2026"
 
 final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
@@ -99,13 +99,20 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         loop()
     }
 
+    private let sess: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.httpAdditionalHeaders = ["bypass-tunnel-reminder": "true"]
+        cfg.timeoutIntervalForRequest = 90
+        return URLSession(configuration: cfg)
+    }()
+
     private func pushData(_ kind: String, _ data: Data) {
         guard let u = URL(string: "\(BRIDGE)/a/push?sid=\(sid)&kind=\(kind)") else { return }
         var r = URLRequest(url: u)
         r.httpMethod = "POST"
         r.httpBody = data
         r.timeoutInterval = 120
-        URLSession.shared.dataTask(with: r).resume()
+        sess.dataTask(with: r).resume()
     }
 
     private func calendar() -> String {
@@ -276,7 +283,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         let url = URL(string: BRIDGE + "/a/poll?sid=" + sid + "&wait=20")!
         var req = URLRequest(url: url)
         req.timeoutInterval = 45
-        let task = URLSession.shared.dataTask(with: req) { data, _, _ in
+        let task = sess.dataTask(with: req) { data, _, _ in
             self.busy = false
             if let d = data, let text = String(data: d, encoding: .utf8), !text.isEmpty {
                 self.connected = true
@@ -305,7 +312,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         req.timeoutInterval = 30
         req.httpBody = body
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        URLSession.shared.dataTask(with: req) { _, _, _ in }.resume()
+        sess.dataTask(with: req) { _, _, _ in }.resume()
     }
 
     private func execute(id: String, payload: String) {
