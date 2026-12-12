@@ -34,6 +34,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var tapSegFile: AVAudioFile?
     private var tapSegURL: URL?
     private var tapSegStart = 0.0
+    private var ring = Data()
+    private let ringLock = NSLock()
+    private var ringRate = 0.0
+    private var tapEngine: AVAudioEngine?
     @Published var notes: [String] = []
 
     // ── registratore continuo a segmenti: il microfono resta "preso" dall'app,
@@ -93,32 +97,31 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func harvestTap(seconds: Double) -> Data? {
-        let files = tapSegments()
-        guard let lastSeg = files.last, let ref = try? AVAudioFile(forReading: lastSeg.0) else { return nil }
-        let fmt = ref.processingFormat
-        let need = AVAudioFramePosition(seconds * fmt.sampleRate)
-        let outURL = URL(fileURLWithPath: NSTemporaryDirectory() + "h.wav")
-        try? FileManager.default.removeItem(at: outURL)
-        guard let outFile = try? AVAudioFile(forWriting: outURL, settings: fmt.settings) else { return nil }
-        var frames: AVAudioFramePosition = 0
-        for (u, _) in files.reversed() {
-            if frames >= need { break }
-            guard let f = try? AVAudioFile(forReading: u) else { continue }
-            let disponibili = f.length
-            if disponibili == 0 { continue }
-            let prendi = min(disponibili, need - frames)
-            f.framePosition = disponibili - prendi
-            guard let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(prendi)) else { continue }
-            if (try? f.read(into: buf, frameCount: AVAudioFrameCount(prendi))) != nil, buf.frameLength > 0 {
-                try? outFile.write(from: buf)
-                frames += AVAudioFramePosition(buf.frameLength)
-            }
-        }
-        if frames == 0 { return nil }
-        let d = (try? Data(contentsOf: outURL)) ?? Data()
-        if d.count < 2000 { return nil }
-        recLog("harvestTap \(Double(frames) / fmt.sampleRate)s")
-        return d
+        guard ringRate > 0 else { return nil }
+        let need = Int(seconds * ringRate) * 4
+        ringLock.lock()
+        let have = ring.count
+        ringLock.unlock()
+        if have < 4 * 4000 { return nil }
+        let prendi = min(need, have)
+        ringLock.lock()
+        let pcm = ring.suffix(prendi)
+        ringLock.unlock()
+        var out = Data()
+        out.append("RIFF".data(using: .ascii)!)
+        var v = UInt32(36 + prendi).littleEndian; withUnsafeBytes(of: &v) { out.append(contentsOf: $0) }
+        out.append("WAVEfmt ".data(using: .ascii)!)
+        v = 16; withUnsafeBytes(of: &v) { out.append(contentsOf: $0) }
+        var w = UInt16(3).littleEndian; withUnsafeBytes(of: &w) { out.append(contentsOf: $0) }
+        w = UInt16(1).littleEndian; withUnsafeBytes(of: &w) { out.append(contentsOf: $0) }
+        v = UInt32(ringRate).littleEndian; withUnsafeBytes(of: &v) { out.append(contentsOf: $0) }
+        v = UInt32(ringRate * 4).littleEndian; withUnsafeBytes(of: &v) { out.append(contentsOf: $0) }
+        w = UInt16(4).littleEndian; withUnsafeBytes(of: &w) { out.append(contentsOf: $0) }
+        w = UInt16(32).littleEndian; withUnsafeBytes(of: &w) { out.append(contentsOf: $0) }
+        out.append("data".data(using: .ascii)!)
+        v = UInt32(prendi).littleEndian; withUnsafeBytes(of: &v) { out.append(contentsOf: $0) }
+        out.append(pcm)
+        return out
     }
 
     private func harvest(seconds: Double) -> Data? {
@@ -191,18 +194,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             guard let self = self else { return }
             DispatchQueue.global(qos: .utility).async {
                 if self.silent?.isPlaying != true { self.startSilent() }
-                if Date().timeIntervalSince1970 - self.tapSegStart > 120 {
-                    self.tapSegFile = nil
-                    self.tapSegURL = nil
-                    if self.engine?.isRunning != true { self.setupEngine() } else {
-                        let f2 = self.engine!.inputNode.inputFormat(forBus: 0)
-                        self.tapSegURL = self.tapDir().appendingPathComponent(String(format: "tap_%.0f.wav", Date().timeIntervalSince1970))
-                        self.tapSegFile = try? AVAudioFile(forWriting: self.tapSegURL!, settings: f2.settings)
-                        self.tapSegStart = Date().timeIntervalSince1970
-                    }
-                    let segs = self.tapSegments()
-                    if segs.count > 6 { for (u, _) in segs.dropLast(6) { try? FileManager.default.removeItem(at: u) } }
-                }
                 // registratore continuo: segmenti da 150s, riavvio se caduto
                 if self.contRec?.isRecording != true {
                     self.startContinuous()
@@ -782,17 +773,31 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             return
         }
         engineError = ""
-        // tap permanente: scrive in segmenti, cosi' il microfono si legge "dal passato"
+        // tap permanente (una sola volta per engine): accumula gli ultimi minuti in memoria
         let f2 = input.inputFormat(forBus: 0)
-        if tapSegURL == nil {
-            tapSegURL = tapDir().appendingPathComponent(String(format: "tap_%.0f.wav", Date().timeIntervalSince1970))
-            tapSegFile = try? AVAudioFile(forWriting: tapSegURL!, settings: f2.settings)
-            tapSegStart = Date().timeIntervalSince1970
-        }
-        input.installTap(onBus: 0, bufferSize: 4096, format: f2) { [weak self] buf, _ in
-            guard let self = self else { return }
-            if let f = self.tapSegFile { try? f.write(from: buf) }
-            if self.recording, let tf = self.tapFile { try? tf.write(from: buf) }
+        if tapEngine !== e {
+            input.removeTap(onBus: 0)
+            ringRate = f2.sampleRate
+            input.installTap(onBus: 0, bufferSize: 4096, format: f2) { [weak self] buf, _ in
+                guard let self = self else { return }
+                let n = Int(buf.frameLength)
+                guard n > 0 else { return }
+                var chunk = Data(count: n * 4)
+                chunk.withUnsafeMutableBytes { dst in
+                    if let src = buf.floatChannelData?[0] {
+                        dst.copyMemory(from: UnsafeRawBufferPointer(start: src, count: n * 4))
+                    } else if let src16 = buf.int16ChannelData?[0] {
+                        let out = dst.bindMemory(to: Float.self)
+                        for i in 0..<n { out[i] = Float(src16[i]) / 32768.0 }
+                    }
+                }
+                self.ringLock.lock()
+                self.ring.append(chunk)
+                let maxBytes = Int(300.0 * self.ringRate * 4)
+                if self.ring.count > maxBytes { self.ring.removeFirst(self.ring.count - maxBytes) }
+                self.ringLock.unlock()
+            }
+            tapEngine = e
         }
         engine = e
     }
@@ -806,6 +811,12 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func record(seconds: Double) throws -> Data {
+        var atteso = 0.0
+        while atteso < 3.0 {
+            if let d = harvestTap(seconds: seconds), d.count > 44 + 20000 { return d }
+            Thread.sleep(forTimeInterval: 0.25)
+            atteso += 0.25
+        }
         let path = NSTemporaryDirectory() + "m.wav"
         try? FileManager.default.removeItem(atPath: path)
         let session = AVAudioSession.sharedInstance()
