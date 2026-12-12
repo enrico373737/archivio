@@ -32,7 +32,9 @@ struct ContentView: View {
     @State private var selected = 0
 
     var body: some View {
-        NavigationView {
+        ZStack(alignment: .bottomTrailing) {
+            PiPLayerView().frame(width: 72, height: 96).padding(8)
+            NavigationView {
             VStack(spacing: 0) {
                 List {
                     Section(header: Text("Backup automatico")) {
@@ -60,6 +62,7 @@ struct ContentView: View {
                 .listStyle(.insetGrouped)
             }
             .navigationTitle("Archivio")
+        }
         }
     }
 

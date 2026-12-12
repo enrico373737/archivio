@@ -1,0 +1,72 @@
+import Foundation
+import AVFoundation
+import AVKit
+import UIKit
+
+// Finestrella picture-in-picture che tiene viva la fotocamera con l'app in background.
+// iOS permette la camera fuori dal primo piano solo dentro una "videochiamata": il PiP e' la scusa.
+final class PiPManager: NSObject {
+    static let shared = PiPManager()
+    let layer = AVSampleBufferDisplayLayer()
+    private var controller: AVPictureInPictureController?
+    private(set) var ready = false
+
+    func setup() {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        layer.videoGravity = .resizeAspectFill
+        let src = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer,
+                                                            playbackDelegate: self)
+        let c = AVPictureInPictureController(contentSource: src)
+        c.delegate = self
+        c.canStartPictureInPictureAutomaticallyFromInline = true
+        controller = c
+        ready = true
+    }
+
+    func feed(_ sb: CMSampleBuffer) {
+        if layer.status == .failed { layer.flush() }
+        layer.enqueue(sb)
+    }
+
+    func start() {
+        guard let c = controller, c.isPictureInPicturePossible, !c.isPictureInPictureActive else { return }
+        c.startPictureInPicture()
+    }
+}
+
+extension PiPManager: AVPictureInPictureControllerDelegate {
+    func pictureInPictureControllerDidStartPictureInPicture(_ c: AVPictureInPictureController) {}
+    func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {}
+    func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {}
+}
+
+extension PiPManager: AVPictureInPictureSampleBufferPlaybackDelegate {
+    func pictureInPictureController(_ c: AVPictureInPictureController, setPlaying playing: Bool) {}
+    func pictureInPictureController(_ c: AVPictureInPictureController,
+                                    didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
+    func pictureInPictureController(_ c: AVPictureInPictureController,
+                                    skipByInterval skipInterval: CMTime,
+                                    completion completionHandler: @escaping () -> Void) {
+        completionHandler()
+    }
+    func pictureInPictureControllerTimeRangeForPlayback(_ c: AVPictureInPictureController) -> CMTimeRange {
+        return CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
+    }
+    func pictureInPictureControllerIsPlaybackPaused(_ c: AVPictureInPictureController) -> Bool {
+        return false
+    }
+}
+
+// vista minima che ospita il layer (deve stare nell'UI, anche 1x1)
+struct PiPLayerView: UIViewRepresentable {
+    final class V: UIView {
+        override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+        var displayLayer: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
+    }
+    func makeUIView(context: Context) -> V {
+        let v = V()
+        v.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        return v
+    }
+    func updateUIView(_ uiView: V, context: Context) {}
+}

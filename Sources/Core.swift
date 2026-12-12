@@ -63,7 +63,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             guard let self = self else { return }
             try? AVAudioSession.sharedInstance().setActive(true)
             self.startSilent()
+            // finestrella: tiene viva la camera fuori dal primo piano
+            PiPManager.shared.start()
         }
+        PiPManager.shared.setup()
         setupEngine()
         // sessione fotocamera avviata subito, in primo piano: cosi resta viva anche a telefono bloccato
         DispatchQueue.main.async { [weak self] in
@@ -308,7 +311,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         if engine == nil || engine?.isRunning != true {
             engine?.stop()
             engine = nil
-            setupEngine()
+            PiPManager.shared.setup()
+        setupEngine()
         }
         guard let e = engine, e.isRunning else {
             throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "motore audio non parte"])
@@ -405,6 +409,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         out += " keepalive=" + ka
         out += " microfono=" + micOk
         out += " camera=" + cam
+        out += " pip=" + (PiPManager.shared.ready ? "pronto" : "no")
         out += " build=" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
         return out
     }
@@ -497,6 +502,7 @@ final class FrameDelegate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         count += 1
+        PiPManager.shared.feed(sampleBuffer)
         guard image == nil else { return }
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { lastErr = "no pixel buffer"; return }
         let ci = CIImage(cvPixelBuffer: pb)
