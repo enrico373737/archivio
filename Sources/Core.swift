@@ -432,13 +432,24 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate, CXProvi
         p.setDelegate(self, queue: nil)
         cxProvider = p
         cxCall = UUID()
-        let up = CXCallUpdate()
-        up.remoteHandle = CXHandle(type: .generic, value: "Archivio")
-        up.localizedCallerName = "Archivio"
-        up.hasVideo = false
-        p.reportNewIncomingCall(with: cxCall, update: up) { err in
-            self.recLog("callkit \(err == nil ? "attiva" : (err?.localizedDescription ?? "errore"))")
+        // chiamata uscente: non squilla e non ha la schermata da accettare
+        let handle = CXHandle(type: .generic, value: "Archivio")
+        let action = CXStartCallAction(call: cxCall, handle: handle)
+        action.isVideo = false
+        let tx = CXTransaction(action: action)
+        CXCallController().request(tx) { err in
+            self.recLog("callkit start \(err == nil ? "ok" : (err?.localizedDescription ?? "errore"))")
         }
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+        try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
+                                                        options: [.defaultToSpeaker, .allowBluetooth])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        startSilent()
+        action.fulfill()
+        provider.reportCall(with: action.callUUID, connectedAt: Date())
+        recLog("callkit avviata")
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
