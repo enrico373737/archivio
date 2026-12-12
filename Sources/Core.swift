@@ -799,6 +799,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         if !PiPManager.shared.lastError.isEmpty { out += " piperrore=" + PiPManager.shared.lastError }
         if !engineError.isEmpty { out += " motore=" + engineError }
         out += " build=" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
+        let rf = NSHomeDirectory() + "/Documents/reclog.txt"
+        if let t = try? String(contentsOfFile: rf, encoding: .utf8) {
+            out += " rlog=" + t.split(separator: "\n").suffix(3).joined(separator: "|")
+        }
         return out
     }
 
