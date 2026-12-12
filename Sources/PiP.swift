@@ -43,8 +43,8 @@ final class PiPManager: NSObject {
             c.startPictureInPicture()
             return
         }
-        guard retry < 8 else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+        guard retry < 60 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.start(retry: retry + 1)
         }
     }

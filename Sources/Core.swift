@@ -373,6 +373,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             AVCaptureDevice.requestAccess(for: .video) { _ in }
             Thread.sleep(forTimeInterval: 1.0)
         }
+        if !PiPManager.shared.active { PiPManager.shared.start() }
         let (s, d) = try ensureCamera(front: front)
         d.image = nil
         // la sessione resta viva fra uno scatto e l'altro: cosi anche a schermo bloccato scatta
