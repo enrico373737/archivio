@@ -17,6 +17,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     @Published var status: String = "pronto"
     @Published var connected: Bool = false
+    @Published var lastError: String = ""
     @Published var lastEvent: String = ""
 
     private let loc = CLLocationManager()
