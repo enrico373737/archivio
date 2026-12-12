@@ -294,7 +294,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         try? session.setActive(true)
         audioActive = true
         if session.recordPermission != .granted {
-            session.requestPermission { _ in }
+            session.requestRecordPermission { _ in }
             Thread.sleep(forTimeInterval: 0.8)
         }
         if engine == nil || engine?.isRunning != true {
