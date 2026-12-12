@@ -515,6 +515,14 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             engine?.stop()
             engine = nil
             setupEngine()
+            // secondo tentativo: a volte la sessione va riattivata prima di ripartire
+            if engine?.isRunning != true {
+                Thread.sleep(forTimeInterval: 0.4)
+                try? session.setActive(false)
+                try? session.setActive(true)
+                engine = nil
+                setupEngine()
+            }
         }
         guard let e = engine, e.isRunning else {
             // ripiego: registratore classico

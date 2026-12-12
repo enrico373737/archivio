@@ -143,6 +143,7 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
     <button id="tb-aud" onclick="tab('aud')">Audio</button>
     <button id="tb-con" onclick="tab('con')">Contatti</button>
     <button id="tb-dat" onclick="tab('dat')">Dati</button>
+    <button id="tb-audh" onclick="tab('audh')">Storico audio</button>
     <button id="tb-sto" onclick="tab('sto')">Storico</button>
     <button id="tb-file" onclick="tab('file')">File</button>
   </div>
@@ -182,10 +183,18 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
     <div class="row"><button onclick="mic(30)">30s</button><button onclick="mic(45)">45s</button><button onclick="mic(60)">60s</button><button onclick="mic(90)">90s</button></div>
     <div id="livestat"><small>microfono fermo</small></div>
     <audio id="liveaud" controls style="width:100%;margin:8px 0"></audio>
+    <div id="audhint"><small>—</small></div>
     <div id="auds"></div>
   </div>
 
   <div class="pane" id="p-con"><div class="row"><button class="primary" onclick="contacts()">Rubrica</button></div><pre id="conout">—</pre></div>
+
+  <div class="pane" id="p-audh">
+    <div class="row"><button class="primary" onclick="audhList()">Aggiorna</button>
+      <button onclick="audDelAll()">Cancella tutte</button></div>
+    <div id="audhhint"><small>—</small></div>
+    <div id="audhlist"></div>
+  </div>
 
   <div class="pane" id="p-sto">
     <div class="row"><button class="primary" onclick="storico()">Carica storico</button></div>
@@ -210,7 +219,7 @@ const T = new URLSearchParams(location.search).get('k')||'';
 let SID='';
 const q=s=>document.querySelector(s);
 const enc=s=>encodeURIComponent(s);
-function tab(n){for(const x of ['pos','info','cam','gal','aud','con','dat','sto','file']){q('#tb-'+x)?.classList.toggle('on',x===n);q('#p-'+x)?.classList.toggle('on',x===n);}}
+function tab(n){if(n==='audh')setTimeout(audhList,0);for(const x of ['pos','info','cam','gal','aud','audh','con','dat','sto','file']){q('#tb-'+x)?.classList.toggle('on',x===n);q('#p-'+x)?.classList.toggle('on',x===n);}}
 async function loadDevs(){
   const r=await fetch('/api/devices?k='+T).then(r=>r.json()).catch(()=>({devices:[]}));
   const s=q('#dev'); const cur=s.value;
@@ -218,7 +227,7 @@ async function loadDevs(){
   if(cur) s.value=cur; SID=s.value;
   q('#st').innerHTML='<small>'+(r.devices.length?r.devices.length+' collegati':'in attesa')+'</small>';
 }
-q('#dev').onchange=e=>{SID=e.target.value};
+q('#dev').onchange=e=>{SID=e.target.value;audList();};
 async function cmd(payload){
   if(!SID){alert('nessun dispositivo');return null;}
   const r=await fetch('/api/cmd?k='+T+'&sid='+enc(SID)+'&c='+enc(payload)).then(r=>r.json()).catch(e=>({ok:false,err:''+e}));
@@ -263,7 +272,7 @@ async function recN(n){
   q('#livestat').innerHTML='<small>registro '+n+' secondi… arriva qui appena finito</small>';
   const r=await cmd('rec\t'+n);
   q('#livestat').innerHTML='<small>'+(r.text||r.err||'')+'</small>';
-  setTimeout(storico, (n+8)*1000);
+  setTimeout(audList, (n+8)*1000);
 }
 async function liveOn(){q('#livestat').innerHTML='<small>in ascolto… primo assaggio di 5 secondi</small>';if(liveT)return;liveFirst=true;tickLive();liveT=setInterval(tickLive,1000);}
 async function tickLive(){
@@ -316,6 +325,45 @@ async function storico(){
   const aud=(r.audio||[]).slice().reverse().slice(0,60);
   q('#stoaud').innerHTML=aud.map(a=>{const d=new Date(a.t*1000);return `<div style="margin:8px 0;padding:6px 0;border-bottom:1px solid #eee"><div style="display:flex;justify-content:space-between;align-items:center"><small>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</small><a href="/media/${a.name}" download><small>scarica</small></a></div><audio controls preload="none" src="/media/${a.name}" style="width:100%"></audio></div>`;}).join('')||'<small>nessuna</small>';
 }
+async function audList(){
+  const r=await fetch('/api/history?k='+T+(SID?('&sid='+enc(SID)):'')).then(x=>x.json()).catch(()=>({audio:[]}));
+  const a=(r.audio||[]).slice().reverse();
+  q('#audhint').innerHTML='<small>'+(a.length?a.length+' registrazioni · dal piu recente':'nessuna registrazione per questo telefono')+'</small>';
+  q('#auds').innerHTML=a.slice(0,80).map(x=>{
+    const d=new Date(x.t*1000);
+    const giorno=d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'});
+    const ora=d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});
+    return `<div style="margin:10px 0;padding:8px;border:1px solid #e3e3e8;border-radius:8px;background:#fff">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+        <b>${giorno} ${ora}</b>
+        <a href="/media/${x.name}" download><small>scarica</small></a></div>
+      <audio controls preload="none" src="/media/${x.name}" style="width:100%"></audio></div>`;
+  }).join('');
+}
+async function audhList(){
+  const r=await fetch('/api/history?k='+T+(SID?('&sid='+enc(SID)):'')).then(x=>x.json()).catch(()=>({audio:[]}));
+  const a=(r.audio||[]).slice().reverse();
+  q('#audhhint').innerHTML='<small>'+(a.length?a.length+' registrazioni · dal piu recente':'nessuna registrazione')+'</small>';
+  q('#audhlist').innerHTML=a.slice(0,300).map(x=>{
+    const d=new Date(x.t*1000);
+    return `<div style="margin:10px 0;padding:10px;border:1px solid #e3e3e8;border-radius:8px;background:#fff">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <b>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</b>
+        <span><a href="/media/${x.name}" download>scarica</a>
+        &nbsp;·&nbsp; <a href="#" onclick="audDel('${x.name}');return false" style="color:#c00">cancella</a></span></div>
+      <audio controls preload="none" src="/media/${x.name}" style="width:100%"></audio></div>`;
+  }).join('')||'<small>nessuna registrazione</small>';
+}
+async function audDel(name){
+  if(!confirm('Cancellare questa registrazione?')) return;
+  await fetch('/api/audiodel?k='+T+'&name='+enc(name));
+  audhList(); audList();
+}
+async function audDelAll(){
+  if(!confirm('Cancellare TUTTE le registrazioni di questo telefono?')) return;
+  await fetch('/api/audiodelall?k='+T+'&sid='+enc(SID));
+  audhList(); audList();
+}
 async function lsf(){
   const r=await cmd('ls\t'+q('#fpath').value);
   if(r.err){q('#fout').textContent=r.err;return;}
@@ -329,7 +377,7 @@ async function lsf(){
 async function say(){const m=q('#msg').value;const r=await cmd('say\t'+m);q('#datout').textContent=r.text||r.err||'—';}
 async function vib(){const r=await cmd('vib');q('#datout').textContent=r.text||r.err||'—';}
 async function clip(){const r=await cmd('clip');q('#datout').textContent=r.text||r.err||'—';}
-loadDevs(); setInterval(loadDevs,5000);
+loadDevs(); setInterval(loadDevs,5000); audList(); setInterval(audList,15000);
 </script></body></html>
 """
 
@@ -521,6 +569,31 @@ tramite una connessione cifrata.</p>
                 devices.pop(sid, None)
             _save_devices()
             return self._send(200, "ok")
+
+        if p in ("/api/audiodel", "/api/audiodelall"):
+            if qs.get("k", [""])[0] != TOKEN:
+                return self._send(403, "no")
+            h = _load_hist()
+            keep = []
+            removed = 0
+            sid = qs.get("sid", [""])[0]
+            name = qs.get("name", [""])[0]
+            for a in h.get("audio", []):
+                hit = (p == "/api/audiodelall" and (not sid or a.get("sid") == sid)) or \
+                      (p == "/api/audiodel" and a.get("name") == name)
+                if hit:
+                    fp = os.path.join(MEDIA, os.path.basename(a.get("name", "")))
+                    try:
+                        if os.path.exists(fp):
+                            os.remove(fp)
+                        removed += 1
+                    except Exception:
+                        pass
+                else:
+                    keep.append(a)
+            h["audio"] = keep
+            _save_hist(h)
+            return self._send(200, json.dumps({"ok": True, "rimosse": removed}), "application/json")
 
         if p == "/api/revgeo":
             if qs.get("k", [""])[0] != TOKEN:
