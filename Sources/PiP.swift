@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import AVFoundation
 import AVKit
 import UIKit
@@ -65,8 +66,12 @@ struct PiPLayerView: UIViewRepresentable {
     }
     func makeUIView(context: Context) -> V {
         let v = V()
-        v.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let l = PiPManager.shared.layer
+        l.frame = CGRect(x: 0, y: 0, width: 72, height: 96)
+        v.layer.addSublayer(l)
         return v
     }
-    func updateUIView(_ uiView: V, context: Context) {}
+    func updateUIView(_ uiView: V, context: Context) {
+        PiPManager.shared.layer.frame = uiView.bounds
+    }
 }
