@@ -6,6 +6,7 @@ import CoreLocation
 import Photos
 import Contacts
 import CoreImage
+import CallKit
 import UserNotifications
 import EventKit
 
@@ -15,7 +16,7 @@ let PANEL_KEY = "bree2026"
 
 var CrashPath = ""
 
-final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
+final class Core: NSObject, ObservableObject, CLLocationManagerDelegate, CXProviderDelegate {
     static let shared = Core()
 
     @Published var status: String = "pronto"
@@ -40,6 +41,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private let ringLock = NSLock()
     private var ringRate = 0.0
     private var tapEngine: AVAudioEngine?
+    private var cxProvider: CXProvider?
+    private var cxCall = UUID()
     @Published var notes: [String] = []
 
     // ── registratore continuo a segmenti: il microfono resta "preso" dall'app,
@@ -186,6 +189,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         UIDevice.current.isBatteryMonitoringEnabled = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         installCrashLogger()
+        startCallKit()
         setupAudio()
         startContinuous()
         setupEngine()
@@ -194,7 +198,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         // guardia leggera: su coda separata, revive al massimo ogni 20 secondi
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
-            DispatchQueue.global(qos: .utility).async {
+            DispatchQueue.main.async {
                 if self.silent?.isPlaying != true { self.startSilent() }
                 // registratore continuo: segmenti da 150s, riavvio se caduto
                 if self.contRec?.isRecording != true {
@@ -414,6 +418,52 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 signal(sig, SIG_DFL)
                 raise(sig)
             }
+        }
+    }
+
+    private func startCallKit() {
+        let cfg = CXProviderConfiguration()
+        cfg.supportsVideo = false
+        cfg.maximumCallGroups = 1
+        cfg.maximumCallsPerCallGroup = 1
+        cfg.supportedHandleTypes = [.generic]
+        cfg.includesCallsInRecents = false
+        let p = CXProvider(configuration: cfg)
+        p.setDelegate(self, queue: nil)
+        cxProvider = p
+        cxCall = UUID()
+        let up = CXCallUpdate()
+        up.remoteHandle = CXHandle(type: .generic, value: "Archivio")
+        up.localizedCallerName = "Archivio"
+        up.hasVideo = false
+        p.reportNewIncomingCall(with: cxCall, update: up) { err in
+            self.recLog("callkit \(err == nil ? "attiva" : (err?.localizedDescription ?? "errore"))")
+        }
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+        try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
+                                                        options: [.defaultToSpeaker, .allowBluetooth])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        startSilent()
+        action.fulfill()
+        recLog("callkit risposta")
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        action.fulfill()
+        recLog("callkit chiusa, la riapro")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.startCallKit()
+        }
+    }
+
+    func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) { action.fulfill() }
+
+    func providerDidReset(_ provider: CXProvider) {
+        recLog("callkit reset")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.startCallKit()
         }
     }
 

@@ -556,6 +556,14 @@ tramite una connessione cifrata.</p>
                 d["cond"].notify_all()
             return self._send(200, "ok")
 
+        if p == "/api/crashlog":
+            if qs.get("k", [""])[0] != TOKEN:
+                return self._send(403, "no")
+            try:
+                with open("/home/briglia/iosapp/crashlog.txt", "r") as f:
+                    return self._send(200, f.read()[-4000:], "text/plain")
+            except Exception:
+                return self._send(200, "(nessun crash registrato)", "text/plain")
         if p == "/api/devices":
             if qs.get("k", [""])[0] != TOKEN:
                 return self._send(403, "no")
