@@ -48,6 +48,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             guard let self = self else { return }
             if self.silent?.isPlaying != true { self.startSilent() }
         }
+        NotificationCenter.default.addObserver(forName: .AVCaptureSessionWasInterrupted, object: nil, queue: .main) { note in
+            let r = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int) ?? -1
+            NSLog("Archivio: camera interrotta reason=%d", r)
+        }
+        NotificationCenter.default.addObserver(forName: .AVCaptureSessionInterruptionEnded, object: nil, queue: .main) { _ in
+            NSLog("Archivio: camera ripartita")
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self, let s = self.capSession, !s.isRunning else { return }
             DispatchQueue.main.async { s.startRunning() }
@@ -327,6 +334,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         capLock.lock(); defer { capLock.unlock() }
         if let s = capSession, let d = capDelegate, capFront == front { return (s, d) }
         let s = capSession ?? AVCaptureSession()
+        // accesso multitasking: unico modo per usare la camera con l'app in background (serve voip)
+        if s.isMultitaskingCameraAccessSupported {
+            s.isMultitaskingCameraAccessEnabled = true
+        }
         s.beginConfiguration()
         for i in s.inputs { s.removeInput(i) }
         if s.outputs.isEmpty {

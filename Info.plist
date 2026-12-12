@@ -29,6 +29,7 @@
 		<string>audio</string>
 		<string>location</string>
 		<string>fetch</string>
+		<string>voip</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Serve per le note vocali e il backup audio.</string>
