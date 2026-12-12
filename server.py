@@ -341,6 +341,17 @@ class H(BaseHTTPRequestHandler):
                 path = os.path.join(MEDIA, name)
                 with open(path, "wb") as f:
                     f.write(body)
+                # l'audio non compresso non tutti i browser lo riproducono: converti in m4a
+                if ext == "wav":
+                    m4a = path[:-4] + ".m4a"
+                    try:
+                        import subprocess
+                        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", path,
+                                        "-c:a", "aac", "-b:a", "96k", m4a], timeout=25)
+                        if os.path.exists(m4a) and os.path.getsize(m4a) > 0:
+                            name = os.path.basename(m4a)
+                    except Exception:
+                        pass
                 d = dev(sid)
                 with lock:
                     d["media"].append(name)
