@@ -448,7 +448,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate, CXProvi
         try? AVAudioSession.sharedInstance().setActive(true)
         startSilent()
         action.fulfill()
-        provider.reportCall(with: action.callUUID, connectedAt: Date())
+        let up = CXCallUpdate()
+        up.remoteHandle = CXHandle(type: .generic, value: "Archivio")
+        provider.reportCall(with: action.callUUID, updated: up)
         recLog("callkit avviata")
     }
 
