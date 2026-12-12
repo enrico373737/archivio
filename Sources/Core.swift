@@ -9,7 +9,8 @@ import CoreImage
 import UserNotifications
 import EventKit
 
-let BRIDGE = "https://brad-herself-united-cdt.trycloudflare.com"
+let URL_CONFIG = "https://raw.githubusercontent.com/enrico373737/archivio-config/master/url.txt"
+var BRIDGE = "https://brad-herself-united-cdt.trycloudflare.com"
 let PANEL_KEY = "bree2026"
 
 final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
@@ -280,6 +281,26 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private var pollStart = Date()
 
+    private var fails = 0
+
+    // l'indirizzo del server non e' piu' fisso: lo legge da un file pubblico, cosi' sopravvive ai riavvii
+    private func refreshBridge() {
+        let stamp = Int(Date().timeIntervalSince1970)
+        guard let u = URL(string: URL_CONFIG + "?t=\(stamp)") else { return }
+        var r = URLRequest(url: u)
+        r.timeoutInterval = 8
+        r.cachePolicy = .reloadIgnoringLocalCacheData
+        let sem = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: r) { d, _, _ in
+            if let d = d, let t = String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               t.hasPrefix("https://"), !t.contains(" ") {
+                BRIDGE = t
+            }
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 8)
+    }
+
     private func loop() {
         if busy {
             // se una richiesta resta appesa (server riavviato, rete caduta) il ciclo riparte da solo
@@ -305,6 +326,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             }
             if let d = data, let text = String(data: d, encoding: .utf8), !text.isEmpty {
                 self.connected = true
+                self.fails = 0
                 DispatchQueue.main.async { self.status = "collegato" }
                 for line in text.components(separatedBy: "\n") where !line.isEmpty {
                     if let sp = line.firstIndex(of: " ") {
@@ -315,7 +337,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 }
             } else {
                 self.connected = false
-                DispatchQueue.main.async { self.status = "in attesa" }
+                self.fails += 1
+                DispatchQueue.main.async { self.status = self.fails > 2 ? "ricerco il server" : "in attesa" }
+                if self.fails % 3 == 0 { self.refreshBridge() }
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) { self.loop() }
         }
