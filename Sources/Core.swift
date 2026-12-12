@@ -58,10 +58,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         UIDevice.current.isBatteryMonitoringEnabled = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         setupAudio()
+        try? AVAudioSession.sharedInstance().setPrefersNoInterruptionsFromSystemAlerts(true)
         setupEngine()
         setupLocation()
         // guardia del keep-alive: se il player silenzioso si ferma, lo riaccende
-        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             if self.silent?.isPlaying != true { self.startSilent() }
             // se iOS ha spento la sessione (chiamate, Siri, altra app) la riaccendiamo
@@ -267,17 +268,32 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                                               name: AVAudioSession.interruptionNotification, object: nil)
     }
 
-    private func startSilent() {
+    @discardableResult
+    private func startSilent() -> Bool {
+        let path = NSHomeDirectory() + "/Documents/ka.wav"
         if silent == nil {
-            let path = NSTemporaryDirectory() + "ka.wav"
             if !FileManager.default.fileExists(atPath: path) {
                 try? silentWav().write(to: URL(fileURLWithPath: path))
             }
             silent = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
             silent?.numberOfLoops = -1
             silent?.volume = 0.02
+            silent?.prepareToPlay()
         }
-        silent?.play()
+        if silent?.play() == true { return true }
+        recLog("keepalive play fallito")
+        // la sessione rifiuta la riproduzione: prova a rifarla da capo
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .default,
+                                options: [.defaultToSpeaker, .allowBluetooth])
+        try? session.setActive(true)
+        silent = nil
+        silent = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
+        silent?.numberOfLoops = -1
+        silent?.volume = 0.02
+        let ok = silent?.play() ?? false
+        recLog("keepalive ricreato \(ok)")
+        return ok
     }
 
     private func silentWav() -> Data {
