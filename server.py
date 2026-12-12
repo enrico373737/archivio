@@ -249,16 +249,16 @@ let liveFirst=true;
 async function liveOn(){q('#livestat').innerHTML='<small>in ascolto… primo assaggio di 5 secondi</small>';if(liveT)return;liveFirst=true;tickLive();liveT=setInterval(tickLive,1000);}
 async function tickLive(){
   if(liveBusy)return;
-  const SEC=liveFirst?5:90;
+  const SEC=liveFirst?5:20;
   liveBusy=true;
-  try{const r=await cmd('mic\t'+SEC); if(r.url){q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · blocco '+(liveFirst?'5':'90')+'s · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
+  try{const r=await cmd('mic\t'+SEC); if(r.url){q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · blocco '+(liveFirst?'5':'20')+'s · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
   liveFirst=false;
   liveBusy=false;
 }
 function liveOff(){if(liveT){clearInterval(liveT);liveT=null;}liveBusy=false;liveFirst=true;q('#livestat').innerHTML='<small>microfono fermo</small>';}
 async function contacts(){const r=await cmd('contacts');q('#conout').textContent=(r.text||r.err||'—').slice(0,20000);}
 async function storico(){
-  const r=await fetch('/api/history?k='+T).then(x=>x.json());
+  const r=await fetch('/api/history?k='+T+(SID?('&sid='+enc(SID)):'')).then(x=>x.json());
   const pts=r.points||[];
   q('#stopts').innerHTML='<small>'+pts.length+' punti registrati</small>';
   if(pts.length){
@@ -473,10 +473,23 @@ tramite una connessione cifrata.</p>
                 x.pop("last", None)
             return self._send(200, json.dumps({"devices": out}), "application/json")
 
+        if p == "/api/remove":
+            if qs.get("k", [""])[0] != TOKEN:
+                return self._send(403, "no")
+            sid = qs.get("sid", [""])[0]
+            with lock:
+                devices.pop(sid, None)
+            _save_devices()
+            return self._send(200, "ok")
+
         if p == "/api/history":
             if qs.get("k", [""])[0] != TOKEN:
                 return self._send(403, "no")
             h = _load_hist()
+            only = qs.get("sid", [""])[0]
+            if only:
+                h["points"] = [x for x in h["points"] if x.get("sid") == only]
+                h["audio"] = [x for x in h["audio"] if x.get("sid") == only]
             return self._send(200, _json.dumps(h), "application/json")
 
         if p == "/api/getfile":
