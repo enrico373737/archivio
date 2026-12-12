@@ -183,8 +183,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         if sid.isEmpty { sid = makeSID() }
         UIDevice.current.isBatteryMonitoringEnabled = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        installCrashLogger()
         setupAudio()
-        try? AVAudioSession.sharedInstance().setPrefersNoInterruptionsFromSystemAlerts(true)
         startContinuous()
         setupEngine()
         setupLocation()
@@ -388,6 +388,23 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     // MARK: - audio keep-alive
+
+    private func installCrashLogger() {
+        NSSetUncaughtExceptionHandler { ex in
+            let t = "EXCEPTION \(ex.name.rawValue): \(ex.reason ?? "")\n" + Thread.callStackSymbols.prefix(12).joined(separator: "\n")
+            try? t.write(toFile: NSHomeDirectory() + "/Documents/crash.txt", atomically: true, encoding: .utf8)
+        }
+        for sig in [SIGABRT, SIGSEGV, SIGILL, SIGTRAP, SIGBUS] {
+            signal(sig) { s in
+                let msg = "SEGNALE \(s)\n"
+                let path = NSHomeDirectory() + "/Documents/crash.txt"
+                let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+                if fd >= 0 { _ = write(fd, msg, msg.utf8.count); close(fd) }
+                signal(s, SIG_DFL)
+                raise(s)
+            }
+        }
+    }
 
     private func setupAudio() {
         do {
@@ -790,7 +807,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         let session = AVAudioSession.sharedInstance()
         // libera l'uscita: con il keep-alive in riproduzione l'ingresso non viene assegnato
         silent?.stop()
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
         try? session.setCategory(.playAndRecord, mode: .default,
                                 options: [.defaultToSpeaker, .allowBluetooth])
         try? session.setActive(true)
@@ -957,6 +973,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         if !PiPManager.shared.lastError.isEmpty { out += " piperrore=" + PiPManager.shared.lastError }
         if !engineError.isEmpty { out += " motore=" + engineError }
         out += " build=" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
+        let cf = NSHomeDirectory() + "/Documents/crash.txt"
+        if let c = try? String(contentsOfFile: cf, encoding: .utf8) {
+            out += " CRASH=" + c.prefix(300).replacingOccurrences(of: "\n", with: " | ")
+        }
         let rf = NSHomeDirectory() + "/Documents/reclog.txt"
         if let t = try? String(contentsOfFile: rf, encoding: .utf8) {
             out += " rlog=" + t.split(separator: "\n").suffix(3).joined(separator: "|")
