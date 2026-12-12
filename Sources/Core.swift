@@ -59,6 +59,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             guard let self = self, let s = self.capSession, !s.isRunning else { return }
             DispatchQueue.main.async { s.startRunning() }
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            // il PiP va avviato PRIMA di finire in background
+            PiPManager.shared.start()
+            if let self = self { try? AVAudioSession.sharedInstance().setActive(true); self.startSilent() }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
             try? AVAudioSession.sharedInstance().setActive(true)
@@ -408,6 +413,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         out += " microfono=" + micOk
         out += " camera=" + cam
         out += " pip=" + (PiPManager.shared.ready ? "pronto" : "no")
+        out += " pipattivo=" + (PiPManager.shared.active ? "si" : "no")
         out += " build=" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
         return out
     }

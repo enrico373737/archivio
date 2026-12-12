@@ -11,6 +11,7 @@ final class PiPManager: NSObject {
     let layer = AVSampleBufferDisplayLayer()
     private var controller: AVPictureInPictureController?
     private(set) var ready = false
+    var active: Bool { controller?.isPictureInPictureActive ?? false }
 
     @MainActor
     func setup() {
