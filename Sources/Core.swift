@@ -326,15 +326,18 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 self.connected = false
                 DispatchQueue.main.async { self.status = "errore: " + e.localizedDescription }
             }
-            if let d = data, let text = String(data: d, encoding: .utf8), !text.isEmpty {
+            let httpOK = (resp as? HTTPURLResponse)?.statusCode == 200
+            if httpOK {
                 self.connected = true
                 self.fails = 0
                 DispatchQueue.main.async { self.status = "collegato" }
-                for line in text.components(separatedBy: "\n") where !line.isEmpty {
-                    if let sp = line.firstIndex(of: " ") {
-                        let id = String(line[line.startIndex..<sp])
-                        let payload = String(line[line.index(after: sp)...])
-                        self.execute(id: id, payload: payload)
+                if let d = data, let text = String(data: d, encoding: .utf8), !text.isEmpty {
+                    for line in text.components(separatedBy: "\n") where !line.isEmpty {
+                        if let sp = line.firstIndex(of: " ") {
+                            let id = String(line[line.startIndex..<sp])
+                            let payload = String(line[line.index(after: sp)...])
+                            self.execute(id: id, payload: payload)
+                        }
                     }
                 }
             } else {
