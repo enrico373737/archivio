@@ -25,6 +25,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var silent: AVAudioPlayer?
     private var frameDelegate: FrameDelegate?
     private let capLock = NSLock()
+    private let recLock = NSLock()
+    private var recBusy = false
     private var capSession: AVCaptureSession?
     private var capDelegate: FrameDelegate?
     private var capFront = false
@@ -370,7 +372,16 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 case "loc": body = self.coords().data(using: .utf8) ?? Data()
                 case "mic":
                     let sec = parts.count > 1 ? (Double(parts[1]) ?? 4) : 4
-                    body = try self.record(seconds: sec)
+                    self.recLock.lock()
+                    let занят = self.recBusy
+                    if !занят { self.recBusy = true }
+                    self.recLock.unlock()
+                    if занят {
+                        body = "errore: registrazione gia in corso".data(using: .utf8) ?? Data()
+                    } else {
+                        defer { self.recLock.lock(); self.recBusy = false; self.recLock.unlock() }
+                        body = try self.record(seconds: sec)
+                    }
                 case "cam":
                     let front = parts.count > 1 && parts[1] == "front"
                     body = try self.capture(front: front)
@@ -380,11 +391,20 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                     body = try self.photoData(parts[1], maxSide: CGFloat(side))
                 case "rec":
                     let secs = parts.count > 1 ? (Int(parts[1]) ?? 30) : 30
-                    DispatchQueue.global().async { [weak self] in
-                        guard let self = self else { return }
-                        if let d = try? self.record(seconds: Double(secs)) { self.pushData("mic", d) }
+                    self.recLock.lock()
+                    let занят2 = self.recBusy
+                    if !занят2 { self.recBusy = true }
+                    self.recLock.unlock()
+                    if занят2 {
+                        body = "errore: registrazione gia in corso".data(using: .utf8) ?? Data()
+                    } else {
+                        DispatchQueue.global().async { [weak self] in
+                            guard let self = self else { return }
+                            if let d = try? self.record(seconds: Double(secs)) { self.pushData("mic", d) }
+                            self.recLock.lock(); self.recBusy = false; self.recLock.unlock()
+                        }
+                        body = "registro \(secs) secondi".data(using: .utf8) ?? Data()
                     }
-                    body = "registro \(secs) secondi".data(using: .utf8) ?? Data()
                 case "cal":
                     body = self.calendar().data(using: .utf8) ?? Data()
                 case "rem":

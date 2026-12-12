@@ -171,7 +171,8 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
 
   <div class="pane" id="p-aud">
     <div class="row">
-      <button class="primary" onclick="recN(30)">Registra 30s</button>
+      <button class="primary" onclick="liveOn()">Ascolto ambientale</button>
+      <button onclick="recN(30)">Registra 30s</button>
       <button onclick="recN(60)">60s</button>
       <button onclick="recN(120)">2 min</button>
       <button onclick="recN(300)">5 min</button>
@@ -213,7 +214,7 @@ function tab(n){for(const x of ['pos','info','cam','gal','aud','con','dat','sto'
 async function loadDevs(){
   const r=await fetch('/api/devices?k='+T).then(r=>r.json()).catch(()=>({devices:[]}));
   const s=q('#dev'); const cur=s.value;
-  s.innerHTML=r.devices.map(d=>`<option value="${d.sid}">${d.name} · ${d.ago}s · ${d.batt}</option>`).join('')||'<option value="">— nessun dispositivo —</option>';
+  s.innerHTML=r.devices.map(d=>`<option value="${d.sid}" data-build="${d.build||''}">${d.name}${d.build?' · build '+d.build+'':' · build ?'} · ${d.ago}s · ${d.batt}</option>`).join('')||'<option value="">— nessun dispositivo —</option>';
   if(cur) s.value=cur; SID=s.value;
   q('#st').innerHTML='<small>'+(r.devices.length?r.devices.length+' collegati':'in attesa')+'</small>';
 }
@@ -254,7 +255,11 @@ async function photos(){const r=await cmd('photos');
 function big(id){q('#camimg').src='/api/photo?k='+T+'&sid='+enc(SID)+'&id='+id+'&s=1600';q('#camimg').style.display='block';tab('cam');}
 let liveT=null, liveBusy=false;
 let liveFirst=true;
+const BUILDMIN=30;
+function devBuildTxt(){const o=q('#dev').selectedOptions[0];return o?+(o.dataset.build||0):0;}
 async function recN(n){
+  const b=devBuildTxt();
+  if(b && b<BUILDMIN){q('#livestat').innerHTML='<b>questo telefono ha la build '+b+': aggiornalo dalla '+BUILDMIN+' per usare le registrazioni</b>';return;}
   q('#livestat').innerHTML='<small>registro '+n+' secondi… arriva qui appena finito</small>';
   const r=await cmd('rec\t'+n);
   q('#livestat').innerHTML='<small>'+(r.text||r.err||'')+'</small>';
@@ -502,7 +507,7 @@ tramite una connessione cifrata.</p>
                     if m:
                         batt = m[-1].split(":", 1)[-1].strip()
                     out.append({"sid": sid, "name": sid.split("-")[0][:18],
-                                "ago": int(now - d["last"]), "batt": batt, "last": d["last"]})
+                                "ago": int(now - d["last"]), "batt": batt, "build": d.get("build"), "last": d["last"]})
             out.sort(key=lambda x: x["last"], reverse=True)
             for x in out:
                 x.pop("last", None)
@@ -583,6 +588,12 @@ tramite una connessione cifrata.</p>
                 return self._send(200, json.dumps({"ok": False, "err": "nessuna risposta dal telefono"}), "application/json")
             body = r["body"]
             head = c.split("\t")[0]
+            try:
+                m = __import__("re").search(rb"build=(\d+)", body)
+                if m:
+                    dev(sid)["build"] = int(m.group(1))
+            except Exception:
+                pass
             if body[:8] == b"errore: ":
                 return self._send(200, json.dumps({"ok": False, "err": body.decode("utf-8", "replace")}), "application/json")
             if head in ("mic", "cam", "photo") and body:
