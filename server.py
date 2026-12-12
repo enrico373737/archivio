@@ -19,6 +19,28 @@ os.makedirs(CACHE, exist_ok=True)
 
 lock = threading.Lock()
 devices = {}
+_last_save = [0, 0.0]
+DEVLIST = "/home/briglia/iosapp/devices.json"
+
+def _load_devices():
+    try:
+        with open(DEVLIST) as f:
+            for row in _json.load(f):
+                d = {"sid": row["sid"], "last": row.get("last", 0.0), "queue": [], "results": {},
+                     "cond": threading.Condition(lock), "info": row.get("info", ""),
+                     "loc": row.get("loc", ""), "history": [], "photos": [], "media": []}
+                devices[d["sid"]] = d
+    except Exception:
+        pass
+
+def _save_devices():
+    try:
+        rows = [{"sid": d["sid"], "last": d.get("last", 0.0), "info": d.get("info", ""),
+                 "loc": d.get("loc", "")} for d in devices.values()]
+        with open(DEVLIST, "w") as f:
+            _json.dump(rows, f)
+    except Exception:
+        pass
 _counter = [0]
 
 
@@ -374,6 +396,10 @@ class H(BaseHTTPRequestHandler):
             d = dev(sid)
             with lock:
                 d["last"] = time.time()
+                _last_save[0] = _last_save[0] + 1
+                if time.time() - _last_save[1] > 30:
+                    _last_save = [0, time.time()]
+                    _save_devices()
             end = time.time() + min(float(qs.get("wait", ["20"])[0] or 20), 30)
             lines = []
             with lock:
@@ -497,9 +523,11 @@ class H(BaseHTTPRequestHandler):
             if head == "info":
                 with lock:
                     d["info"] = text
+                    _save_devices()
             if head == "loc":
                 with lock:
                     d["loc"] = text
+                    _save_devices()
                     d["history"].append(text)
             return self._send(200, json.dumps({"ok": r["ok"], "text": text[:40000]}), "application/json")
 
@@ -538,5 +566,6 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    _load_devices()
     print("console su http://0.0.0.0:%d/?k=%s" % (PORT, TOKEN))
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
