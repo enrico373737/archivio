@@ -621,20 +621,23 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         engine = e
     }
 
+    private func recLog(_ m: String) {
+        let f = NSHomeDirectory() + "/Documents/reclog.txt"
+        let line = "\(Date().timeIntervalSince1970) \(m)\n"
+        if let h = FileHandle(forWritingAtPath: f) {
+            h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); h.closeFile()
+        } else { try? line.write(toFile: f, atomically: true, encoding: .utf8) }
+    }
+
     private func record(seconds: Double) throws -> Data {
         let path = NSTemporaryDirectory() + "m.wav"
         try? FileManager.default.removeItem(atPath: path)
         let session = AVAudioSession.sharedInstance()
-        if session.recordPermission != .granted {
-            session.requestRecordPermission { _ in }
-            Thread.sleep(forTimeInterval: 0.8)
-        }
-        // AVAudioRecorder e' l'unico registratore che iOS riattiva da solo dopo una chiamata
-        // o dopo che WhatsApp ha preso il microfono: per questo e' il motore primario.
         try? session.setCategory(.playAndRecord, mode: .default,
                                 options: [.defaultToSpeaker, .allowBluetooth])
         try? session.setActive(true)
         audioActive = true
+        recLog("start perm=\(session.recordPermission.rawValue)")
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatLinearPCM),
             AVSampleRateKey: 22050,
@@ -643,42 +646,72 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             AVLinearPCMIsFloatKey: false,
             AVLinearPCMIsBigEndianKey: false
         ]
-        var rec: AVAudioRecorder?
-        for tentativo in 0..<4 {
-            if let r = try? AVAudioRecorder(url: URL(fileURLWithPath: path), settings: settings),
-               r.prepareToRecord(), r.record() {
-                rec = r
+        // 1) registratore di sistema (iOS lo riattiva da solo dopo una chiamata)
+        if let r = try? AVAudioRecorder(url: URL(fileURLWithPath: path), settings: settings), r.prepareToRecord() {
+            let ok = r.record()
+            recLog("record=\(ok) isRec=\(r.isRecording)")
+            if ok && r.isRecording {
+                recorder = r
                 audioFix = "registratore"
-                break
+                let bg = UIApplication.shared.beginBackgroundTask(withName: "registrazione")
+                recording = true
+                Thread.sleep(forTimeInterval: seconds)
+                recording = false
+                rec.stop()
+                recorder = nil
+                if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) }
+                startSilent()
+                Thread.sleep(forTimeInterval: 0.25)
+                if let d0 = try? Data(contentsOf: URL(fileURLWithPath: path)), d0.count > 2000 {
+                    recLog("ok \(d0.count)")
+                    addNote(seconds: Int(seconds))
+                    return "\(d0.count)\n".data(using: .ascii)! + d0
+                }
+                recLog("file corto")
             }
-            if tentativo == 1 { reviveAudio() }
-            try? session.setActive(false)
-            Thread.sleep(forTimeInterval: 0.35)
-            try? session.setActive(true)
-            Thread.sleep(forTimeInterval: 0.35)
+        } else {
+            recLog("recorder init fallito")
         }
-        guard let rec = rec else {
-            engineError = "microfono occupato"
-            throw NSError(domain: "mic", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "microfono non disponibile: prova ad aprire Archivio"])
+        // 2) ripiego: motore (comportamento precedente)
+        recLog("passo al motore")
+        if engine == nil { setupEngine() }
+        if let e = engine, e.isRunning {
+            var fmt = e.inputNode.inputFormat(forBus: 0)
+            var giri = 0
+            while (fmt.sampleRate <= 0 || fmt.channelCount <= 0) && giri < 8 {
+                try? session.setActive(true)
+                Thread.sleep(forTimeInterval: 0.25)
+                fmt = e.inputNode.inputFormat(forBus: 0)
+                giri += 1
+            }
+            recLog("motore fmt=\(fmt.sampleRate)/\(fmt.channelCount)")
+            if fmt.sampleRate > 0 && fmt.channelCount > 0 {
+                let f = try AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: fmt.settings)
+                tapFile = f
+                let inNode = e.inputNode
+                inNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
+                    guard let self = self, self.recording, let tf = self.tapFile else { return }
+                    try? tf.write(from: buf)
+                }
+                recording = true
+                Thread.sleep(forTimeInterval: seconds)
+                recording = false
+                inNode.removeTap(onBus: 0)
+                tapFile = nil
+                startSilent()
+                Thread.sleep(forTimeInterval: 0.2)
+                let d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
+                if d.count > 2000 {
+                    audioFix = "motore"
+                    addNote(seconds: Int(seconds))
+                    return "\(d.count)\n".data(using: .ascii)! + d
+                }
+            }
         }
-        recorder = rec
-        let bg = UIApplication.shared.beginBackgroundTask(withName: "registrazione")
-        recording = true
-        Thread.sleep(forTimeInterval: seconds)
-        recording = false
-        rec.stop()
-        recorder = nil
-        if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) }
         startSilent()
-        Thread.sleep(forTimeInterval: 0.2)
-        var d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
-        if d.count < 500 {
-            throw NSError(domain: "mic", code: 3, userInfo: [NSLocalizedDescriptionKey: "registrazione vuota"])
-        }
-        d = "\(d.count)\n".data(using: .ascii)! + d
-        addNote(seconds: Int(seconds))
-        return d
+        engineError = "microfono non disponibile"
+        throw NSError(domain: "mic", code: 2,
+                      userInfo: [NSLocalizedDescriptionKey: "microfono non disponibile: apri Archivio per un secondo"])
     }
 
     private func ensureCamera(front: Bool) throws -> (AVCaptureSession, FrameDelegate) {

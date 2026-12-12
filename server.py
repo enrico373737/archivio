@@ -647,6 +647,8 @@ tramite una connessione cifrata.</p>
                 return self._send(403, "no")
             sid = qs.get("sid", [""])[0]
             c = qs.get("c", [""])[0]
+            if "\\t" in c:
+                c = c.replace("\\t", "\t")
             if not sid or not c:
                 return self._send(200, json.dumps({"ok": False, "err": "parametri mancanti"}), "application/json")
             # timeout proporzionale alla durata richiesta (mic\t90 -> 90s + margine)
