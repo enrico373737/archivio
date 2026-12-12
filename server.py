@@ -309,7 +309,7 @@ async function storico(){
     });
   } else { q('#stomap').innerHTML=''; }
   const aud=(r.audio||[]).slice().reverse().slice(0,60);
-  q('#stoaud').innerHTML=aud.map(a=>{const d=new Date(a.t*1000);return `<div style="margin:6px 0"><small>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</small><audio controls src="/media/${a.name}" style="width:100%"></audio></div>`;}).join('')||'<small>nessuna</small>';
+  q('#stoaud').innerHTML=aud.map(a=>{const d=new Date(a.t*1000);return `<div style="margin:8px 0;padding:6px 0;border-bottom:1px solid #eee"><div style="display:flex;justify-content:space-between;align-items:center"><small>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</small><a href="/media/${a.name}" download><small>scarica</small></a></div><audio controls preload="none" src="/media/${a.name}" style="width:100%"></audio></div>`;}).join('')||'<small>nessuna</small>';
 }
 async function lsf(){
   const r=await cmd('ls\t'+q('#fpath').value);
