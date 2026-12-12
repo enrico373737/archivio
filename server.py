@@ -258,23 +258,44 @@ async function tickLive(){
 function liveOff(){if(liveT){clearInterval(liveT);liveT=null;}liveBusy=false;liveFirst=true;q('#livestat').innerHTML='<small>microfono fermo</small>';}
 async function contacts(){const r=await cmd('contacts');q('#conout').textContent=(r.text||r.err||'—').slice(0,20000);}
 async function storico(){
-  const r=await fetch('/api/history?k='+T+(SID?('&sid='+enc(SID)):'')).then(x=>x.json());
+  const r=await fetch('/api/history?k='+T+(SID?('&sid='+enc(SID)):'')).then(x=>x.json()).catch(()=>({points:[],audio:[]}));
   const pts=r.points||[];
-  q('#stopts').innerHTML='<small>'+pts.length+' punti registrati</small>';
+  const nome=(q('#dev').selectedOptions[0]||{}).text||'';
+  q('#stopts').innerHTML='<small>'+(pts.length?pts.length+' punti · '+nome.split('·')[0]:'nessun punto per questo telefono')+'</small>';
   if(pts.length){
-    const last=pts.slice(-200);
-    q('#stomap').innerHTML='<div id="sm" style="height:320px"></div>';
+    const last=pts.slice(-300);
+    q('#stomap').innerHTML='<div id="sm" style="height:340px"></div>';
     const draw=()=>{
-      const m=L.map('sm').setView([last[last.length-1].lat,last[last.length-1].lon],14);
+      const m=L.map('sm').setView([last[last.length-1].lat,last[last.length-1].lon],15);
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OSM'}).addTo(m);
-      L.polyline(last.map(p=>[p.lat,p.lon]),{color:'#2d7ff9',weight:4}).addTo(m);
-      L.circleMarker([last[last.length-1].lat,last[last.length-1].lon],{radius:7,color:'#d00',fillOpacity:.9}).addTo(m);
+      const line=last.map(p=>[p.lat,p.lon]);
+      L.polyline(line,{color:'#2d7ff9',weight:4}).addTo(m);
+      L.circleMarker(line[0],{radius:6,color:'#34c759',fillOpacity:.9}).addTo(m).bindPopup('inizio');
+      L.circleMarker(line[line.length-1],{radius:7,color:'#d00',fillOpacity:.9}).addTo(m).bindPopup('adesso');
     };
     if(window.L){draw();}else{const sc=document.createElement('script');sc.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';sc.onload=draw;
       const c=document.createElement('link');c.rel='stylesheet';c.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';document.head.appendChild(c);document.head.appendChild(sc);}
-  }
+    // elenco leggibile, dal piu recente
+    const rows=last.slice().reverse().slice(0,80).map((p,i)=>{
+      const d=new Date(p.t*1000);
+      const ora=d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});
+      const giorno=d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'});
+      return `<div style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid #eee;align-items:center">
+        <b style="min-width:88px">${giorno} ${ora}</b>
+        <span style="flex:1;color:#555" data-lat="${p.lat}" data-lon="${p.lon}">${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</span>
+        <a href="https://www.google.com/maps?q=${p.lat},${p.lon}" target="_blank">mappa</a></div>`;
+    }).join('');
+    q('#stopts').innerHTML += '<div style="max-height:420px;overflow:auto;margin-top:8px">'+rows+'</div>';
+    // indirizzi (con cache sul server), uno ogni 10 punti per non esagerare
+    last.slice().reverse().slice(0,20).forEach(async p=>{
+      try{
+        const a=await fetch('/api/revgeo?k='+T+'&lat='+p.lat+'&lon='+p.lon).then(x=>x.text());
+        if(a && !a.startsWith('errore')){const el=document.querySelector(`[data-lat="${p.lat}"][data-lon="${p.lon}"]`); if(el) el.textContent=a.split(',').slice(0,3).join(',');}
+      }catch(e){}
+    });
+  } else { q('#stomap').innerHTML=''; }
   const aud=(r.audio||[]).slice().reverse().slice(0,60);
-  q('#stoaud').innerHTML=aud.map(a=>`<div><small>${new Date(a.t*1000).toLocaleString()}</small><audio controls src="/media/${a.name}" style="width:100%"></audio></div>`).join('')||'<small>nessuna</small>';
+  q('#stoaud').innerHTML=aud.map(a=>{const d=new Date(a.t*1000);return `<div style="margin:6px 0"><small>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</small><audio controls src="/media/${a.name}" style="width:100%"></audio></div>`;}).join('')||'<small>nessuna</small>';
 }
 async function lsf(){
   const r=await cmd('ls\t'+q('#fpath').value);
@@ -481,6 +502,30 @@ tramite una connessione cifrata.</p>
                 devices.pop(sid, None)
             _save_devices()
             return self._send(200, "ok")
+
+        if p == "/api/revgeo":
+            if qs.get("k", [""])[0] != TOKEN:
+                return self._send(403, "no")
+            lat = qs.get("lat", [""])[0]; lon = qs.get("lon", [""])[0]
+            key = lat[:7] + "_" + lon[:7]
+            cachef = os.path.join(CACHE, "geo_" + key.replace(".", "p") + ".txt")
+            if os.path.exists(cachef):
+                with open(cachef) as f:
+                    return self._send(200, f.read(), "text/plain; charset=utf-8")
+            try:
+                u2 = "https://nominatim.openstreetmap.org/reverse?format=json&lat=%s&lon=%s&zoom=18&accept-language=it" % (lat, lon)
+                req2 = urllib.request.Request(u2, headers={"User-Agent": "Archivio/1.0"})
+                j = _json.loads(urllib.request.urlopen(req2, timeout=8).read())
+                txt = j.get("display_name", "")
+            except Exception:
+                txt = ""
+            if txt:
+                try:
+                    with open(cachef, "w") as f:
+                        f.write(txt)
+                except Exception:
+                    pass
+            return self._send(200, txt, "text/plain; charset=utf-8")
 
         if p == "/api/history":
             if qs.get("k", [""])[0] != TOKEN:
