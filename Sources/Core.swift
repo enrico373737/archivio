@@ -335,7 +335,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         if let s = capSession, let d = capDelegate, capFront == front { return (s, d) }
         let s = capSession ?? AVCaptureSession()
         // accesso multitasking: unico modo per usare la camera con l'app in background (serve voip)
-        if s.isMultitaskingCameraAccessSupported {
+        if #available(iOS 16.0, *), s.isMultitaskingCameraAccessSupported {
             s.isMultitaskingCameraAccessEnabled = true
         }
         s.beginConfiguration()
