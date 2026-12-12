@@ -57,6 +57,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             if self.silent?.isPlaying != true { self.startSilent() }
+            // se iOS ha spento la sessione (chiamate, Siri, altra app) la riaccendiamo
+            if AVAudioSession.sharedInstance().recordPermission == .granted {
+                try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
+                                                               options: [.defaultToSpeaker, .allowBluetooth])
+                try? AVAudioSession.sharedInstance().setActive(true)
+                self.audioActive = true
+            }
             if self.engine?.isRunning != true {
                 self.engine?.stop()
                 self.engine = nil
