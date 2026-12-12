@@ -505,7 +505,16 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func setupEngine() {
         let e = AVAudioEngine()
         let input = e.inputNode
-        let fmt = input.inputFormat(forBus: 0)
+        var fmt = input.inputFormat(forBus: 0)
+        if fmt.sampleRate <= 0 || fmt.channelCount <= 0 {
+            // tipico dopo una chiamata: la sessione non e' ancora tornata, riprova
+            for _ in 0..<6 {
+                try? AVAudioSession.sharedInstance().setActive(true)
+                Thread.sleep(forTimeInterval: 0.3)
+                fmt = input.inputFormat(forBus: 0)
+                if fmt.sampleRate > 0 && fmt.channelCount > 0 { break }
+            }
+        }
         guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
             engineError = "formato input vuoto"
             return
