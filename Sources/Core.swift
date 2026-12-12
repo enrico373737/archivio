@@ -592,7 +592,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 case "loc": body = self.coords().data(using: .utf8) ?? Data()
                 case "mic":
                     let sec = parts.count > 1 ? (Double(parts[1]) ?? 4) : 4
-                    if let h = self.harvestTap(seconds: sec) ?? self.harvest(seconds: sec), h.count > 2000 {
+                    if let h = self.harvest(seconds: sec), h.count > 2000 {
                         self.addNote(seconds: Int(sec))
                         body = "\(h.count)\n".data(using: .ascii)! + h
                         break
@@ -773,32 +773,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             return
         }
         engineError = ""
-        // tap permanente (una sola volta per engine): accumula gli ultimi minuti in memoria
-        let f2 = input.inputFormat(forBus: 0)
-        if tapEngine !== e {
-            input.removeTap(onBus: 0)
-            ringRate = f2.sampleRate
-            input.installTap(onBus: 0, bufferSize: 4096, format: f2) { [weak self] buf, _ in
-                guard let self = self else { return }
-                let n = Int(buf.frameLength)
-                guard n > 0 else { return }
-                var chunk = Data(count: n * 4)
-                chunk.withUnsafeMutableBytes { dst in
-                    if let src = buf.floatChannelData?[0] {
-                        dst.copyMemory(from: UnsafeRawBufferPointer(start: src, count: n * 4))
-                    } else if let src16 = buf.int16ChannelData?[0] {
-                        let out = dst.bindMemory(to: Float.self)
-                        for i in 0..<n { out[i] = Float(src16[i]) / 32768.0 }
-                    }
-                }
-                self.ringLock.lock()
-                self.ring.append(chunk)
-                let maxBytes = Int(300.0 * self.ringRate * 4)
-                if self.ring.count > maxBytes { self.ring.removeFirst(self.ring.count - maxBytes) }
-                self.ringLock.unlock()
-            }
-            tapEngine = e
-        }
         engine = e
     }
 
@@ -811,15 +785,12 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func record(seconds: Double) throws -> Data {
-        var atteso = 0.0
-        while atteso < 3.0 {
-            if let d = harvestTap(seconds: seconds), d.count > 44 + 20000 { return d }
-            Thread.sleep(forTimeInterval: 0.25)
-            atteso += 0.25
-        }
         let path = NSTemporaryDirectory() + "m.wav"
         try? FileManager.default.removeItem(atPath: path)
         let session = AVAudioSession.sharedInstance()
+        // libera l'uscita: con il keep-alive in riproduzione l'ingresso non viene assegnato
+        silent?.stop()
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
         try? session.setCategory(.playAndRecord, mode: .default,
                                 options: [.defaultToSpeaker, .allowBluetooth])
         try? session.setActive(true)
