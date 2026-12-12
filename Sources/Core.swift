@@ -243,6 +243,15 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             }
         }
         // posizione allo storico ogni 5 minuti
+        // se l'app si era chiusa, al primo avvio manda il motivo al server
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self = self else { return }
+            let cf = NSHomeDirectory() + "/Documents/crash.txt"
+            if let c = try? String(contentsOfFile: cf, encoding: .utf8), !c.isEmpty {
+                self.pushData("crash", c.data(using: .utf8) ?? Data())
+                try? FileManager.default.removeItem(atPath: cf)
+            }
+        }
         Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             guard let self = self, let l = self.lastLocation else { return }
             let txt = "\(l.coordinate.latitude),\(l.coordinate.longitude),\(l.horizontalAccuracy),\(Int(Date().timeIntervalSince1970))"
@@ -394,14 +403,14 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             let t = "EXCEPTION \(ex.name.rawValue): \(ex.reason ?? "")\n" + Thread.callStackSymbols.prefix(12).joined(separator: "\n")
             try? t.write(toFile: NSHomeDirectory() + "/Documents/crash.txt", atomically: true, encoding: .utf8)
         }
+        CrashPath = NSHomeDirectory() + "/Documents/crash.txt"
         for sig in [SIGABRT, SIGSEGV, SIGILL, SIGTRAP, SIGBUS] {
-            signal(sig) { s in
-                let msg = "SEGNALE \(s)\n"
-                let path = NSHomeDirectory() + "/Documents/crash.txt"
-                let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+            signal(sig) { sig in
+                let msg = "SEGNALE \(sig)\n"
+                let fd = open(CrashPath, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
                 if fd >= 0 { _ = write(fd, msg, msg.utf8.count); close(fd) }
-                signal(s, SIG_DFL)
-                raise(s)
+                signal(sig, SIG_DFL)
+                raise(sig)
             }
         }
     }

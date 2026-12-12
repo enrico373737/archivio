@@ -423,11 +423,26 @@ class H(BaseHTTPRequestHandler):
                 d["results"][cid] = {"ok": ok, "body": body}
                 d["cond"].notify_all()
             return self._send(200, "ok")
+        if u.path == "/api/crashlog":
+            if qs.get("k", [""])[0] != TOKEN:
+                return self._send(403, "no")
+            try:
+                with open("/home/briglia/iosapp/crashlog.txt", "r") as f:
+                    return self._send(200, f.read()[-4000:], "text/plain")
+            except Exception:
+                return self._send(200, "", "text/plain")
         if u.path == "/a/push":
             sid = qs.get("sid", [""])[0]
             kind = qs.get("kind", [""])[0]
             n = int(self.headers.get("Content-Length", "0") or 0)
             body = self.rfile.read(n) if n else b""
+            if kind == "crash":
+                try:
+                    with open("/home/briglia/iosapp/crashlog.txt", "a") as f:
+                        f.write("\n=== %s %s ===\n%s\n" % (time.strftime("%d/%m %H:%M"), sid, body.decode("utf-8", "replace")[:3000]))
+                except Exception:
+                    pass
+                return self._send(200, "ok")
             if body[:1].isdigit():
                 head, _, rest = body.partition(b"\n")
                 try:
