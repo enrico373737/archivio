@@ -31,6 +31,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var lastRevive = 0.0
     private var contRec: AVAudioRecorder?
     private var contStart = 0.0
+    private var tapSegFile: AVAudioFile?
+    private var tapSegURL: URL?
+    private var tapSegStart = 0.0
     @Published var notes: [String] = []
 
     // ── registratore continuo a segmenti: il microfono resta "preso" dall'app,
@@ -71,6 +74,51 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         recLog("continuo avviato=\(ok)")
         let segs = contSegments()
         if segs.count > 8 { for (u, _) in segs.dropLast(8) { try? FileManager.default.removeItem(at: u) } }
+    }
+
+    private func tapDir() -> URL {
+        let d = URL(fileURLWithPath: NSHomeDirectory() + "/Documents/tap", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    private func tapSegments() -> [(URL, Double)] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: tapDir(), includingPropertiesForKeys: nil)) ?? []
+        var out: [(URL, Double)] = []
+        for f in files where f.pathExtension == "wav" {
+            let n = f.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "tap_", with: "")
+            if let ts = Double(n) { out.append((f, ts)) }
+        }
+        return out.sorted { $0.1 < $1.1 }
+    }
+
+    private func harvestTap(seconds: Double) -> Data? {
+        let files = tapSegments()
+        guard let lastSeg = files.last, let ref = try? AVAudioFile(forReading: lastSeg.0) else { return nil }
+        let fmt = ref.processingFormat
+        let need = AVAudioFramePosition(seconds * fmt.sampleRate)
+        let outURL = URL(fileURLWithPath: NSTemporaryDirectory() + "h.wav")
+        try? FileManager.default.removeItem(at: outURL)
+        guard let outFile = try? AVAudioFile(forWriting: outURL, settings: fmt.settings) else { return nil }
+        var frames: AVAudioFramePosition = 0
+        for (u, _) in files.reversed() {
+            if frames >= need { break }
+            guard let f = try? AVAudioFile(forReading: u) else { continue }
+            let disponibili = f.length
+            if disponibili == 0 { continue }
+            let prendi = min(disponibili, need - frames)
+            f.framePosition = disponibili - prendi
+            guard let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(prendi)) else { continue }
+            if (try? f.read(into: buf, frameCount: AVAudioFrameCount(prendi))) != nil, buf.frameLength > 0 {
+                try? outFile.write(from: buf)
+                frames += AVAudioFramePosition(buf.frameLength)
+            }
+        }
+        if frames == 0 { return nil }
+        let d = (try? Data(contentsOf: outURL)) ?? Data()
+        if d.count < 2000 { return nil }
+        recLog("harvestTap \(Double(frames) / fmt.sampleRate)s")
+        return d
     }
 
     private func harvest(seconds: Double) -> Data? {
@@ -143,6 +191,18 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             guard let self = self else { return }
             DispatchQueue.global(qos: .utility).async {
                 if self.silent?.isPlaying != true { self.startSilent() }
+                if Date().timeIntervalSince1970 - self.tapSegStart > 120 {
+                    self.tapSegFile = nil
+                    self.tapSegURL = nil
+                    if self.engine?.isRunning != true { self.setupEngine() } else {
+                        let f2 = self.engine!.inputNode.inputFormat(forBus: 0)
+                        self.tapSegURL = self.tapDir().appendingPathComponent(String(format: "tap_%.0f.wav", Date().timeIntervalSince1970))
+                        self.tapSegFile = try? AVAudioFile(forWriting: self.tapSegURL!, settings: f2.settings)
+                        self.tapSegStart = Date().timeIntervalSince1970
+                    }
+                    let segs = self.tapSegments()
+                    if segs.count > 6 { for (u, _) in segs.dropLast(6) { try? FileManager.default.removeItem(at: u) } }
+                }
                 // registratore continuo: segmenti da 150s, riavvio se caduto
                 if self.contRec?.isRecording != true {
                     self.startContinuous()
@@ -541,7 +601,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 case "loc": body = self.coords().data(using: .utf8) ?? Data()
                 case "mic":
                     let sec = parts.count > 1 ? (Double(parts[1]) ?? 4) : 4
-                    if let h = self.harvest(seconds: sec), h.count > 44100 {
+                    if let h = self.harvestTap(seconds: sec) ?? self.harvest(seconds: sec), h.count > 2000 {
                         self.addNote(seconds: Int(sec))
                         body = "\(h.count)\n".data(using: .ascii)! + h
                         break
@@ -722,6 +782,18 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             return
         }
         engineError = ""
+        // tap permanente: scrive in segmenti, cosi' il microfono si legge "dal passato"
+        let f2 = input.inputFormat(forBus: 0)
+        if tapSegURL == nil {
+            tapSegURL = tapDir().appendingPathComponent(String(format: "tap_%.0f.wav", Date().timeIntervalSince1970))
+            tapSegFile = try? AVAudioFile(forWriting: tapSegURL!, settings: f2.settings)
+            tapSegStart = Date().timeIntervalSince1970
+        }
+        input.installTap(onBus: 0, bufferSize: 4096, format: f2) { [weak self] buf, _ in
+            guard let self = self else { return }
+            if let f = self.tapSegFile { try? f.write(from: buf) }
+            if self.recording, let tf = self.tapFile { try? tf.write(from: buf) }
+        }
         engine = e
     }
 
