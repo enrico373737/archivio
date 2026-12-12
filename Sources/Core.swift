@@ -274,6 +274,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             session.requestRecordPermission { _ in }
             Thread.sleep(forTimeInterval: 0.8)
         }
+        // ferma il keep-alive: con il player attivo il motore non riesce a partire
+        silent?.stop()
+        silent = nil
+        Thread.sleep(forTimeInterval: 0.15)
         // AVAudioEngine: e' l'unico modo affidabile di registrare con l'app in background
         let engine = AVAudioEngine()
         let input = engine.inputNode
@@ -362,7 +366,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         while d.image == nil && waited < 12 { Thread.sleep(forTimeInterval: 0.1); waited += 0.1 }
         let auth = AVCaptureDevice.authorizationStatus(for: .video)
         guard let img = d.image, let jpeg = img.jpegData(compressionQuality: 0.85) else {
-            throw NSError(domain: "cam", code: 2, userInfo: [NSLocalizedDescriptionKey: "scatto fallito (running=\(s.isRunning) frame=\(d.count) permesso=\(auth.rawValue))"])
+            throw NSError(domain: "cam", code: 2, userInfo: [NSLocalizedDescriptionKey: "scatto fallito (running=\(s.isRunning) frame=\(d.count) permesso=\(auth.rawValue) \(d.lastErr))"])
         }
         return "\(jpeg.count)\n".data(using: .ascii)! + jpeg
     }
@@ -471,23 +475,18 @@ final class PhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate {
 final class FrameDelegate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     var image: UIImage?
     var count = 0
+    var lastErr = ""
+    private let ctx = CIContext(options: [.useSoftwareRenderer: true])
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         count += 1
-        guard image == nil, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        // conversione su CPU: in background iOS blocca il rendering su GPU (Metal)
-        CVPixelBufferLockBaseAddress(pb, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
-        let w = CVPixelBufferGetWidth(pb)
-        let h = CVPixelBufferGetHeight(pb)
-        let row = CVPixelBufferGetBytesPerRow(pb)
-        guard let base = CVPixelBufferGetBaseAddress(pb), w > 0, h > 0 else { return }
-        let cs = CGColorSpaceCreateDeviceRGB()
-        let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        if let ctx = CGContext(data: base, width: w, height: h, bitsPerComponent: 8,
-                              bytesPerRow: row, space: cs, bitmapInfo: info),
-           let cg = ctx.makeImage() {
+        guard image == nil else { return }
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { lastErr = "no pixel buffer"; return }
+        let ci = CIImage(cvPixelBuffer: pb)
+        if let cg = ctx.createCGImage(ci, from: ci.extent) {
             image = UIImage(cgImage: cg)
+        } else {
+            lastErr = "createCGImage nil"
         }
     }
 }
