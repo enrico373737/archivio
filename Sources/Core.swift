@@ -60,7 +60,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             // se iOS ha spento la sessione (chiamate, Siri, altra app) la riaccendiamo
             if AVAudioSession.sharedInstance().recordPermission == .granted {
                 try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                               options: [.defaultToSpeaker, .allowBluetooth])
+                                                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.audioActive = true
             }
@@ -254,7 +254,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             let session = AVAudioSession.sharedInstance()
             // unica categoria per tutta l'app: evita i cambi che fanno fallire il microfono
             try session.setCategory(.playAndRecord, mode: .default,
-                                    options: [.defaultToSpeaker, .allowBluetooth])
+                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             try session.setActive(true)
         } catch { }
         startSilent()
@@ -298,7 +298,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 guard let self = self else { return }
                 try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                               options: [.defaultToSpeaker, .allowBluetooth])
+                                                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.startSilent()
                 if self.engine?.isRunning != true {
@@ -565,7 +565,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         try? FileManager.default.removeItem(atPath: path)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .default,
-                                options: [.defaultToSpeaker, .allowBluetooth])
+                                options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
         try? session.setActive(true)
         // riaccendi l'ingresso: il motore esiste gia' (creato in primo piano)
         if let ex = engine, !ex.isRunning { try? ex.start() }
