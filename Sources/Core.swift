@@ -66,7 +66,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             // finestrella: tiene viva la camera fuori dal primo piano
             PiPManager.shared.start()
         }
-        PiPManager.shared.setup()
         setupEngine()
         // sessione fotocamera avviata subito, in primo piano: cosi resta viva anche a telefono bloccato
         DispatchQueue.main.async { [weak self] in
@@ -311,8 +310,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         if engine == nil || engine?.isRunning != true {
             engine?.stop()
             engine = nil
-            PiPManager.shared.setup()
-        setupEngine()
+            setupEngine()
         }
         guard let e = engine, e.isRunning else {
             throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "motore audio non parte"])

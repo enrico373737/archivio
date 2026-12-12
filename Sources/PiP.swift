@@ -12,7 +12,9 @@ final class PiPManager: NSObject {
     private var controller: AVPictureInPictureController?
     private(set) var ready = false
 
+    @MainActor
     func setup() {
+        if controller != nil { return }
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
         layer.videoGravity = .resizeAspectFill
         let src = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer,
@@ -25,8 +27,9 @@ final class PiPManager: NSObject {
     }
 
     func feed(_ sb: CMSampleBuffer) {
+        guard ready else { return }
         if layer.status == .failed { layer.flush() }
-        layer.enqueue(sb)
+        if layer.isReadyForMoreMediaData { layer.enqueue(sb) }
     }
 
     func start() {
@@ -67,8 +70,11 @@ struct PiPLayerView: UIViewRepresentable {
     func makeUIView(context: Context) -> V {
         let v = V()
         let l = PiPManager.shared.layer
-        l.frame = CGRect(x: 0, y: 0, width: 72, height: 96)
+        l.frame = v.bounds
         v.layer.addSublayer(l)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            PiPManager.shared.setup()
+        }
         return v
     }
     func updateUIView(_ uiView: V, context: Context) {
