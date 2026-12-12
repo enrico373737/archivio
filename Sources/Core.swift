@@ -28,6 +28,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private let recLock = NSLock()
     var audioFix: String = ""
     private var recBusy = false
+    private var lastRevive = 0.0
     @Published var notes: [String] = []
     func addNote(seconds: Int) {
         let f = DateFormatter(); f.dateFormat = "dd/MM HH:mm:ss"
@@ -62,18 +63,19 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         setupEngine()
         setupLocation()
         // guardia del keep-alive: se il player silenzioso si ferma, lo riaccende
-        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        // guardia leggera: su coda separata, revive al massimo ogni 20 secondi
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
-            if self.silent?.isPlaying != true { self.startSilent() }
-            // se iOS ha spento la sessione (chiamate, Siri, altra app) la riaccendiamo
-            if AVAudioSession.sharedInstance().recordPermission == .granted {
-                try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                               options: [.defaultToSpeaker, .allowBluetooth])
-                try? AVAudioSession.sharedInstance().setActive(true)
-                self.audioActive = true
-            }
-            if self.engine?.isRunning != true || (self.engine?.inputNode.inputFormat(forBus: 0).sampleRate ?? 0) <= 0 {
-                self.reviveAudio()
+            DispatchQueue.global(qos: .utility).async {
+                if self.silent?.isPlaying != true { self.startSilent() }
+                let fmt = self.engine?.inputNode.inputFormat(forBus: 0).sampleRate ?? 0
+                if self.engine?.isRunning != true || fmt <= 0 {
+                    let now = Date().timeIntervalSince1970
+                    if now - self.lastRevive > 20 {
+                        self.lastRevive = now
+                        self.reviveAudio()
+                    }
+                }
             }
         }
         NotificationCenter.default.addObserver(forName: .AVCaptureSessionWasInterrupted, object: nil, queue: .main) { note in
