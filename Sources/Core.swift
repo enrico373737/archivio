@@ -439,7 +439,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             }
             silent = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
             silent?.numberOfLoops = -1
-            silent?.volume = 0.02
+            silent?.volume = 0.10
             silent?.prepareToPlay()
         }
         if silent?.play() == true { return true }
@@ -452,13 +452,15 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         silent = nil
         silent = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
         silent?.numberOfLoops = -1
-        silent?.volume = 0.02
+        silent?.volume = 0.10
         let ok = silent?.play() ?? false
         recLog("keepalive ricreato \(ok)")
         return ok
     }
 
     private func silentWav() -> Data {
+        // non silenzio assoluto: iOS puo' sospendere un'app che riproduce solo zeri.
+        // Tono a 220 Hz, ampiezza minima (circa -50 dB): inudibile ma segnale reale.
         let seconds = 2, rate = 8000
         let samples = seconds * rate
         var d = Data()
@@ -470,7 +472,12 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         le32(16); le16(1); le16(1); le32(rate); le32(rate); le16(1); le16(8)
         d.append("data".data(using: .ascii)!)
         le32(samples)
-        d.append(Data(repeating: 128, count: samples))
+        var pcm = Data(capacity: samples)
+        for i in 0..<samples {
+            let v = sin(2.0 * Double.pi * 220.0 * Double(i) / Double(rate))
+            pcm.append(UInt8(max(0, min(255, Int(128.0 + 2.5 * v)))))
+        }
+        d.append(pcm)
         return d
     }
 
