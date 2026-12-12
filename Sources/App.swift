@@ -13,7 +13,8 @@ struct VaultApp: App {
             ContentView().environmentObject(core)
                 .onAppear { askPermissions() }
         }
-        .onChange(of: phase) { _ in
+        .onChange(of: phase) { nuovo in
+            if nuovo == .inactive { PiPManager.shared.start() }
             Core.shared.start()
         }
     }

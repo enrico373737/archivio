@@ -13,6 +13,7 @@ final class PiPManager: NSObject {
     private(set) var ready = false
     var active: Bool { controller?.isPictureInPictureActive ?? false }
     var possible: Bool { controller?.isPictureInPicturePossible ?? false }
+    var lastError = ""
 
     @MainActor
     func setup() {
@@ -53,7 +54,9 @@ final class PiPManager: NSObject {
 extension PiPManager: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStartPictureInPicture(_ c: AVPictureInPictureController) {}
     func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {}
-    func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {}
+    func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        lastError = error.localizedDescription
+    }
 }
 
 extension PiPManager: AVPictureInPictureSampleBufferPlaybackDelegate {

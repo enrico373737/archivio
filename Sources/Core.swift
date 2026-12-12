@@ -416,6 +416,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         out += " pip=" + (PiPManager.shared.ready ? "pronto" : "no")
         out += " pipattivo=" + (PiPManager.shared.active ? "si" : "no")
         out += " pippossibile=" + (PiPManager.shared.possible ? "si" : "no")
+        if !PiPManager.shared.lastError.isEmpty { out += " piperrore=" + PiPManager.shared.lastError }
         out += " build=" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
         return out
     }
