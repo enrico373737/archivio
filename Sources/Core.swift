@@ -6,7 +6,6 @@ import CoreLocation
 import Photos
 import Contacts
 import CoreImage
-import CallKit
 import UserNotifications
 import EventKit
 
@@ -41,8 +40,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private let ringLock = NSLock()
     private var ringRate = 0.0
     private var tapEngine: AVAudioEngine?
-    private var cxProvider: CXProvider?
-    private var cxCall = UUID()
     @Published var notes: [String] = []
 
     // ── registratore continuo a segmenti: il microfono resta "preso" dall'app,
@@ -417,65 +414,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 signal(sig, SIG_DFL)
                 raise(sig)
             }
-        }
-    }
-
-    private func startCallKit() {
-        let cfg = CXProviderConfiguration()
-        cfg.supportsVideo = false
-        cfg.maximumCallGroups = 1
-        cfg.maximumCallsPerCallGroup = 1
-        cfg.supportedHandleTypes = [.generic]
-        cfg.includesCallsInRecents = false
-        let p = CXProvider(configuration: cfg)
-        p.setDelegate(self, queue: nil)
-        cxProvider = p
-        cxCall = UUID()
-        // chiamata uscente: non squilla e non ha la schermata da accettare
-        let handle = CXHandle(type: .generic, value: "Archivio")
-        let action = CXStartCallAction(call: cxCall, handle: handle)
-        action.isVideo = false
-        let tx = CXTransaction(action: action)
-        CXCallController().request(tx) { err in
-            self.recLog("callkit start \(err == nil ? "ok" : (err?.localizedDescription ?? "errore"))")
-        }
-    }
-
-    func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
-        try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                        options: [.defaultToSpeaker, .allowBluetooth])
-        try? AVAudioSession.sharedInstance().setActive(true)
-        startSilent()
-        action.fulfill()
-        let up = CXCallUpdate()
-        up.remoteHandle = CXHandle(type: .generic, value: "Archivio")
-        provider.reportCall(with: action.callUUID, updated: up)
-        recLog("callkit avviata")
-    }
-
-    func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
-        try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                        options: [.defaultToSpeaker, .allowBluetooth])
-        try? AVAudioSession.sharedInstance().setActive(true)
-        startSilent()
-        action.fulfill()
-        recLog("callkit risposta")
-    }
-
-    func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
-        action.fulfill()
-        recLog("callkit chiusa, la riapro")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            self?.startCallKit()
-        }
-    }
-
-    func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) { action.fulfill() }
-
-    func providerDidReset(_ provider: CXProvider) {
-        recLog("callkit reset")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            self?.startCallKit()
         }
     }
 
