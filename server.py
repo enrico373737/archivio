@@ -556,6 +556,16 @@ tramite una connessione cifrata.</p>
                         batt = m[-1].split(":", 1)[-1].strip()
                     out.append({"sid": sid, "name": sid.split("-")[0][:18],
                                 "ago": int(now - d["last"]), "batt": batt, "build": d.get("build"), "last": d["last"]})
+            # un telefono reinstallato cambia identificativo: mostriamo solo il piu recente per nome
+            visti = {}
+            filtrati = []
+            for x in sorted(out, key=lambda y: y["last"], reverse=True):
+                base = x["name"]
+                if base in visti:
+                    continue
+                visti[base] = True
+                filtrati.append(x)
+            out = filtrati
             out.sort(key=lambda x: x["last"], reverse=True)
             for x in out:
                 x.pop("last", None)

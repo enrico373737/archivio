@@ -207,9 +207,33 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         return "\(d.count)\n".data(using: .ascii)! + d
     }
 
+    private func kcSet(_ k: String, _ v: String) {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrAccount as String: k,
+                                kSecValueData as String: v.data(using: .utf8)!]
+        SecItemDelete(q as CFDictionary)
+        SecItemAdd(q as CFDictionary, nil)
+    }
+
+    private func kcGet(_ k: String) -> String? {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrAccount as String: k,
+                                kSecReturnData as String: true,
+                                kSecMatchLimit as String: kSecMatchLimitOne]
+        var r: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &r) == errSecSuccess,
+              let d = r as? Data, let s = String(data: d, encoding: .utf8), !s.isEmpty else { return nil }
+        return s
+    }
+
     private func makeSID() -> String {
         let key = "deviceSID"
-        if let v = UserDefaults.standard.string(forKey: key) { return v }
+        // il Portachiavi sopravvive alla reinstallazione: stesso telefono, stesso nome in console
+        if let v = kcGet(key) {
+            UserDefaults.standard.set(v, forKey: key)
+            return v
+        }
+        if let v = UserDefaults.standard.string(forKey: key) { kcSet(key, v); return v }
         let u = UIDevice.current
         let raw = (u.name + "-" + u.model + "-" + u.systemVersion)
             .replacingOccurrences(of: " ", with: "-")
@@ -219,6 +243,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         let suffix = String(Int.random(in: 1000...9999, using: &r))
         let s = String(raw.prefix(24)) + "-" + suffix
         UserDefaults.standard.set(s, forKey: key)
+        kcSet(key, s)
         return s
     }
 
