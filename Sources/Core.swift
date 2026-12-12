@@ -221,13 +221,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             try session.setActive(true)
         } catch { }
         startSilent()
-        // prepara il motore ORA che siamo in primo piano, poi libera l'ingresso:
-        // cosi' iOS toglie l'icona del microfono e il motore resta pronto per il background
-        if engine == nil { setupEngine() }
-        engine?.stop()
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default,
-                                                       options: [.mixWithOthers])
-        try? AVAudioSession.sharedInstance().setActive(true)
         NotificationCenter.default.addObserver(self, selector: #selector(onInterrupt(_:)),
                                               name: AVAudioSession.interruptionNotification, object: nil)
     }
@@ -491,6 +484,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             engineError = "formato input vuoto"
             return
         }
+        input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
+            guard let self = self, self.recording, let f = self.tapFile else { return }
+            try? f.write(from: buf)
+        }
         e.prepare()
         do { try e.start() } catch {
             engineError = "start: " + error.localizedDescription
@@ -546,22 +543,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         let f = try AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: fmt.settings)
         tapFile = f
         recPath = path
-        let inNode = e.inputNode
-        inNode.installTap(onBus: 0, bufferSize: 4096, format: e.inputNode.inputFormat(forBus: 0)) { [weak self] buf, _ in
-            guard let self = self, self.recording, let tf = self.tapFile else { return }
-            try? tf.write(from: buf)
-        }
         recording = true
         Thread.sleep(forTimeInterval: seconds)
         recording = false
         Thread.sleep(forTimeInterval: 0.25)
-        inNode.removeTap(onBus: 0)
         tapFile = nil
-        // chiudi di nuovo l'ingresso: l'icona del microfono sparisce
-        e.stop()
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default,
-                                                       options: [.mixWithOthers])
-        try? AVAudioSession.sharedInstance().setActive(true)
         var d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
         if d.count < 500 {
             throw NSError(domain: "mic", code: 3, userInfo: [NSLocalizedDescriptionKey: "registrazione vuota"])
