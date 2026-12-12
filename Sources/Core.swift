@@ -26,6 +26,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var capDelegate: FrameDelegate?
     private var capFront = false
     private var audioActive = false
+    private var engine: AVAudioEngine?
+    private var tapFile: AVAudioFile?
+    private var recording = false
+    private var recPath = ""
     private var photoDelegate: PhotoDelegate?
     private var recorder: AVAudioRecorder?
     private var pollTask: URLSessionDataTask?
@@ -44,11 +48,16 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             guard let self = self else { return }
             if self.silent?.isPlaying != true { self.startSilent() }
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self, let s = self.capSession, !s.isRunning else { return }
+            DispatchQueue.main.async { s.startRunning() }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
             try? AVAudioSession.sharedInstance().setActive(true)
             self.startSilent()
         }
+        setupEngine()
         // sessione fotocamera avviata subito, in primo piano: cosi resta viva anche a telefono bloccato
         DispatchQueue.global().async { [weak self] in
             guard let self = self else { return }
@@ -262,64 +271,54 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         return String(format: "%.6f,%.6f,%.0f,%d", l.coordinate.latitude, l.coordinate.longitude, l.horizontalAccuracy, t)
     }
 
+    private func setupEngine() {
+        let e = AVAudioEngine()
+        let input = e.inputNode
+        let fmt = input.inputFormat(forBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { return }
+        input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
+            guard let self = self, self.recording, let f = self.tapFile else { return }
+            try? f.write(from: buf)
+        }
+        e.prepare()
+        do { try e.start() } catch { return }
+        engine = e
+    }
+
     private func record(seconds: Double) throws -> Data {
         let path = NSTemporaryDirectory() + "m.wav"
         try? FileManager.default.removeItem(atPath: path)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .default,
                                 options: [.defaultToSpeaker, .allowBluetooth])
-        do { try session.setActive(true) } catch { }
+        try? session.setActive(true)
         audioActive = true
         if session.recordPermission != .granted {
-            session.requestRecordPermission { _ in }
+            session.requestPermission { _ in }
             Thread.sleep(forTimeInterval: 0.8)
         }
-        // ferma il keep-alive: con il player attivo il motore non riesce a partire
-        silent?.stop()
-        silent = nil
-        Thread.sleep(forTimeInterval: 0.15)
-        // AVAudioEngine: e' l'unico modo affidabile di registrare con l'app in background
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let fmt = input.inputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
-            throw NSError(domain: "mic", code: 1, userInfo: [NSLocalizedDescriptionKey: "microfono non disponibile (formato vuoto)"])
+        if engine == nil || engine?.isRunning != true {
+            engine?.stop()
+            engine = nil
+            setupEngine()
         }
-        guard let outFmt = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: fmt.sampleRate,
-                                        channels: 1, interleaved: true) else {
-            throw NSError(domain: "mic", code: 1, userInfo: [NSLocalizedDescriptionKey: "formato di uscita non creabile"])
+        guard let e = engine, e.isRunning else {
+            throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "motore audio non parte"])
         }
-        let file = try AVAudioFile(forWriting: URL(fileURLWithPath: path),
-                                   settings: outFmt.settings,
-                                   commonFormat: .pcmFormatInt16, interleaved: true)
-        let conv = AVAudioConverter(from: fmt, to: outFmt)
-        input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { buf, _ in
-            guard let conv = conv, let out = AVAudioPCMBuffer(pcmFormat: outFmt, frameCapacity: buf.frameLength + 64) else { return }
-            var donated = false
-            var err: NSError?
-            conv.convert(to: out, error: &err) { _, status in
-                if donated { status.pointee = .noDataNow; return nil }
-                donated = true
-                status.pointee = .haveData
-                return buf
-            }
-            if out.frameLength > 0 { try? file.write(from: out) }
-        }
-        engine.prepare()
-        do { try engine.start() } catch {
-            input.removeTap(onBus: 0)
-            throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "motore audio non parte: \(error.localizedDescription)"])
-        }
+        let fmt = e.inputNode.inputFormat(forBus: 0)
+        let f = try AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: fmt.settings)
+        tapFile = f
+        recPath = path
+        recording = true
         Thread.sleep(forTimeInterval: seconds)
-        engine.stop()
-        input.removeTap(onBus: 0)
-        Thread.sleep(forTimeInterval: 0.2)
+        recording = false
+        Thread.sleep(forTimeInterval: 0.25)
+        tapFile = nil
         var d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
         if d.count < 500 {
             throw NSError(domain: "mic", code: 3, userInfo: [NSLocalizedDescriptionKey: "registrazione vuota"])
         }
         d = "\(d.count)\n".data(using: .ascii)! + d
-        startSilent()
         return d
     }
 
@@ -362,6 +361,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             if Thread.isMainThread { s.startRunning() }
             else { DispatchQueue.main.sync { s.startRunning() } }
         }
+        if !s.isRunning {
+            Thread.sleep(forTimeInterval: 0.6)
+            if Thread.isMainThread { s.startRunning() }
+            else { DispatchQueue.main.sync { s.startRunning() } }
+        }
         var waited = 0.0
         while d.image == nil && waited < 12 { Thread.sleep(forTimeInterval: 0.1); waited += 0.1 }
         let auth = AVCaptureDevice.authorizationStatus(for: .video)
@@ -389,6 +393,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         out += " keepalive=" + ka
         out += " microfono=" + micOk
         out += " camera=" + cam
+        out += " build=" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
         return out
     }
 
