@@ -221,6 +221,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             try session.setActive(true)
         } catch { }
         startSilent()
+        // prepara il motore ORA che siamo in primo piano, poi libera l'ingresso:
+        // cosi' iOS toglie l'icona del microfono e il motore resta pronto per il background
+        if engine == nil { setupEngine() }
+        engine?.stop()
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default,
+                                                       options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
         NotificationCenter.default.addObserver(self, selector: #selector(onInterrupt(_:)),
                                               name: AVAudioSession.interruptionNotification, object: nil)
     }
@@ -500,6 +507,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         try? session.setCategory(.playAndRecord, mode: .default,
                                 options: [.defaultToSpeaker, .allowBluetooth])
         try? session.setActive(true)
+        // riaccendi l'ingresso: il motore esiste gia' (creato in primo piano)
+        if let ex = engine, !ex.isRunning { try? ex.start() }
         audioActive = true
         if session.recordPermission != .granted {
             session.requestRecordPermission { _ in }
@@ -548,7 +557,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         Thread.sleep(forTimeInterval: 0.25)
         inNode.removeTap(onBus: 0)
         tapFile = nil
-        // il motore resta accesso (caldo) ma senza tap: e' il tap che accende il microfono
+        // chiudi di nuovo l'ingresso: l'icona del microfono sparisce
+        e.stop()
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default,
+                                                       options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
         var d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
         if d.count < 500 {
             throw NSError(domain: "mic", code: 3, userInfo: [NSLocalizedDescriptionKey: "registrazione vuota"])
