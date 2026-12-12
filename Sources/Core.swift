@@ -30,6 +30,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var tapFile: AVAudioFile?
     private var recording = false
     private var recPath = ""
+    private var engineError = ""
     private var photoDelegate: PhotoDelegate?
     private var recorder: AVAudioRecorder?
     private var pollTask: URLSessionDataTask?
@@ -290,13 +291,20 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         let e = AVAudioEngine()
         let input = e.inputNode
         let fmt = input.inputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { return }
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+            engineError = "formato input vuoto"
+            return
+        }
         input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
             guard let self = self, self.recording, let f = self.tapFile else { return }
             try? f.write(from: buf)
         }
         e.prepare()
-        do { try e.start() } catch { return }
+        do { try e.start() } catch {
+            engineError = "start: " + error.localizedDescription
+            return
+        }
+        engineError = ""
         engine = e
     }
 
@@ -318,7 +326,27 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             setupEngine()
         }
         guard let e = engine, e.isRunning else {
-            throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "motore audio non parte"])
+            // ripiego: registratore classico
+            let r2 = try AVAudioRecorder(url: URL(fileURLWithPath: path), settings: [
+                AVFormatIDKey: Int(kAudioFormatLinearPCM),
+                AVSampleRateKey: 22050,
+                AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsBigEndianKey: false
+            ])
+            if r2.prepareToRecord(), r2.record() {
+                Thread.sleep(forTimeInterval: seconds)
+                r2.stop()
+                Thread.sleep(forTimeInterval: 0.25)
+                var d2 = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
+                if d2.count > 500 {
+                    d2 = "\(d2.count)\n".data(using: .ascii)! + d2
+                    startSilent()
+                    return d2
+                }
+            }
+            throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "motore audio non parte (motore: \(engineError); registratore: no)"])
         }
         let fmt = e.inputNode.inputFormat(forBus: 0)
         let f = try AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: fmt.settings)
@@ -417,6 +445,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         out += " pipattivo=" + (PiPManager.shared.active ? "si" : "no")
         out += " pippossibile=" + (PiPManager.shared.possible ? "si" : "no")
         if !PiPManager.shared.lastError.isEmpty { out += " piperrore=" + PiPManager.shared.lastError }
+        if !engineError.isEmpty { out += " motore=" + engineError }
         out += " build=" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
         return out
     }
