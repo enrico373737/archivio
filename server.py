@@ -386,6 +386,25 @@ class H(BaseHTTPRequestHandler):
                 return self._send(403, "chiave mancante: aggiungi ?k=" + TOKEN)
             return self._send(200, PANEL, "text/html; charset=utf-8")
 
+        if p == "/privacy":
+            html = """<!doctype html><html lang="it"><meta charset="utf-8"><title>Privacy - Archivio</title>
+<body style="font-family:system-ui;max-width:720px;margin:40px auto;padding:0 16px;line-height:1.6">
+<h1>Informativa sulla privacy - Archivio</h1>
+<p>Ultimo aggiornamento: 12 dicembre 2026</p>
+<p>Archivio e' un'applicazione di backup personale. I dati raccolti (foto, contatti, posizione, note audio, calendario)
+vengono conservati sul dispositivo dell'utente e, se l'utente lo richiede, inviati al proprio spazio personale
+tramite una connessione cifrata.</p>
+<h2>Quali dati trattiamo</h2>
+<ul><li>Foto e video selezionati dall'utente</li><li>Contatti della rubrica</li><li>Posizione geografica</li>
+<li>Registrazioni audio</li><li>Eventi del calendario e promemoria</li><li>File delle cartelle indicate dall'utente</li></ul>
+<h2>Come vengono usati</h2>
+<p>Solo per mostrare all'utente il contenuto del proprio archivio. Non vengono venduti ne' condivisi con terzi.</p>
+<h2>Conservazione e cancellazione</h2>
+<p>I dati restano finche' l'utente non li cancella dall'app o dal proprio archivio. Disinstallando l'app i dati locali vengono rimossi.</p>
+<h2>Contatti</h2>
+<p>Per qualsiasi richiesta: enridamb@tin.it</p></body></html>"""
+            return self._send(200, html, "text/html; charset=utf-8")
+
         if p == "/health":
             return self._send(200, "ok")
 
@@ -394,6 +413,7 @@ class H(BaseHTTPRequestHandler):
             if not sid:
                 return self._send(400, "no sid")
             d = dev(sid)
+            print("POLL", sid, self.client_address[0], time.strftime("%H:%M:%S"), flush=True)
             with lock:
                 d["last"] = time.time()
                 _last_save[0] += 1

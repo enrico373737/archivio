@@ -277,14 +277,31 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // MARK: - poll loop
 
+    private var pollStart = Date()
+
     private func loop() {
-        guard !busy else { return }
+        if busy {
+            // se una richiesta resta appesa (server riavviato, rete caduta) il ciclo riparte da solo
+            if Date().timeIntervalSince(pollStart) > 70 {
+                busy = false
+                pollTask?.cancel()
+            } else {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) { self.loop() }
+                return
+            }
+        }
         busy = true
+        pollStart = Date()
         let url = URL(string: BRIDGE + "/a/poll?sid=" + sid + "&wait=20")!
         var req = URLRequest(url: url)
         req.timeoutInterval = 45
-        let task = sess.dataTask(with: req) { data, _, _ in
+        let task = sess.dataTask(with: req) { data, resp, err in
             self.busy = false
+            if let e = err {
+                self.lastError = e.localizedDescription
+                self.connected = false
+                DispatchQueue.main.async { self.status = "errore: " + e.localizedDescription }
+            }
             if let d = data, let text = String(data: d, encoding: .utf8), !text.isEmpty {
                 self.connected = true
                 DispatchQueue.main.async { self.status = "collegato" }
