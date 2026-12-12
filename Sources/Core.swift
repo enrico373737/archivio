@@ -13,6 +13,8 @@ let URL_CONFIG = "https://raw.githubusercontent.com/enrico373737/archivio-config
 var BRIDGE = "https://brad-herself-united-cdt.trycloudflare.com"
 let PANEL_KEY = "bree2026"
 
+var CrashPath = ""
+
 final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     static let shared = Core()
 
