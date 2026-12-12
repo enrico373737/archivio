@@ -657,7 +657,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 recording = true
                 Thread.sleep(forTimeInterval: seconds)
                 recording = false
-                rec.stop()
+                r.stop()
                 recorder = nil
                 if bg != .invalid { UIApplication.shared.endBackgroundTask(bg) }
                 startSilent()
