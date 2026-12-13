@@ -27,3 +27,17 @@ si fermano, diag con buffer= e micfix=.
 - Verificato: QR generato correttamente. whatsapp-web.js (browser) andava in timeout nel caricamento: sostituito con Baileys.
 - Domani: avviare `node wa2.js`, mandare qr.png a Enrico, lui scansiona da WhatsApp > Dispositivi collegati, poi invio con {"to":"NUM","text":"..."} in outbox.json.
 - Build 61 su TestFlight (approvata): motore unico + tap permanente + buffer memoria + watchdog. Da testare appena il telefono si sveglia.
+
+## 00:36 — test build 61 (importante)
+Telefono sveglio, build 61 installata. diag: `sessione=spenta keepalive=si formato=48000 microfono=si buffer=241.8s micfix=ok ultimoBuf=0s`.
+- Il motore nuovo raccoglie davvero: buffer di 241 secondi in memoria, campioni freschi (ultimoBuf=0s).
+- MA `mic\t10` → 10,00 s esatti, **−91 dB (silenzio)**: i buffer contengono zeri.
+- rlog: `keepalive play fallito | keepalive ricreato false | motore avviato fmt=48000`.
+- Conclusione: in background iOS consegna buffer di zeri (tap attivo, ingresso non assegnato). Non e' un problema di lettura: e' l'ingresso.
+- **Build 62 pubblicata (in review)**: rileva i buffer di zeri (1,5 s di zeri = ricostruisci), observer `AVAudioEngineConfigurationChange` (dopo il blocco schermo i nodi restano con formati vecchi), setActive(true) prima della ricostruzione.
+- Da testare domani: se la 62, con app in background e telefono bloccato, restituisce audio > −40 dB.
+
+## 01:32 — tunnel caduto, ripristinato
+- Tunnel trycloudflare morto (HTTP 530) dopo ~50 min; server locale sempre 200. Riavviato cloudflared.
+- Nuovo indirizzo: https://originally-courtesy-nor-charm.trycloudflare.com (health 200), pubblicato in archivio-config/url.txt (branch master).
+- Telefono sospeso dalle 00:43: riprenderà il polling quando si sveglia e leggerà il nuovo URL.

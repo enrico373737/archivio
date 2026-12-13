@@ -45,6 +45,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var lastBuf = Date.distantPast
     private var zeroStreak = 0
     private var lastZeroFix = Date.distantPast
+    private let micQueue = DispatchQueue(label: "archivio.mic.rebuild")
+    private var rebuilding = false
     @Published var notes: [String] = []
 
     // ── registratore continuo a segmenti: il microfono resta "preso" dall'app,
@@ -790,9 +792,25 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     // Un solo motore, un solo tap: i campioni finiscono in un buffer in memoria
     // (evita il problema dei file non ancora scritti su disco).
     private func setupEngine() {
+        // una sola ricostruzione alla volta, sempre in serie: rimuovere il tap
+        // mentre il callback e' in corso fa chiudere l'app (eccezione AVAudioEngine)
+        micQueue.async { [weak self] in
+            guard let self = self else { return }
+            if self.rebuilding { return }
+            self.rebuilding = true
+            defer { self.rebuilding = false }
+            self.setupEngineNow()
+        }
+    }
+
+    private func setupEngineNow() {
         if engine?.isRunning == true && tapReady { return }
         if let e = engine {
-            if tapReady { e.inputNode.removeTap(onBus: 0) }
+            if tapReady {
+                tapReady = false
+                usleep(150_000)          // lascia finire il callback in corso
+                e.inputNode.removeTap(onBus: 0)
+            }
             e.stop(); e.reset()
         }
         engine = nil; tapReady = false
@@ -820,6 +838,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         tapReady = true
         inNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
             guard let self = self else { return }
+            if self.rebuilding { return }
             guard let ch = buf.floatChannelData?[0] else { return }
             let n = Int(buf.frameLength)
             if n <= 0 { return }
@@ -841,7 +860,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 self.micFix = "zeri: ricostruisco"
                 self.recLog("buffer di zeri: ricostruisco il motore")
                 DispatchQueue.main.async {
-                    self.ringLock.lock(); self.ring.removeAll(); self.ringLock.unlock()
                     // tentativo: riattiva la sessione (in background puo' fallire, ma se
                     // riesce l'ingresso torna) e ricostruisce il motore
                     try? AVAudioSession.sharedInstance().setActive(true)
