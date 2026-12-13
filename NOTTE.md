@@ -48,3 +48,11 @@ Causa: la ricostruzione del motore (introdotta nella 62 per i buffer di zeri) ch
 `removeTap` mentre il callback del tap era ancora in esecuzione -> eccezione AVAudioEngine.
 Build 63: ricostruzione serializzata su coda dedicata, flag `rebuilding` (il callback esce subito),
 attesa di 150 ms prima di removeTap, un solo rebuild alla volta. Pubblicata e approvata.
+
+## 07:30 — dato importante (build 66)
+Con CallKit + mixWithOthers, dopo il vocale WhatsApp il microfono HA RISPOSTO subito:
+`mic\t10` -> 10,00 s, picco **-25,1 dB** (audio reale), app in background, build 66.
+Quindi CallKit risolve il microfono. Il problema residuo e' che WhatsApp, con una chiamata
+CallKit attiva, rifiuta di registrare vocali ("impossibile durante una chiamata").
+Opzioni: A) 65/67 = WhatsApp libero, mic da riaprire; B) 66 = mic sempre, WhatsApp vocali bloccati;
+C) PushToTalk (entitlement Apple) = nessuna "chiamata", mic in background -> da provare.

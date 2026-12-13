@@ -7,15 +7,29 @@ options:
 settings:
   base:
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "67"
+    CURRENT_PROJECT_VERSION: "68"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
 targets:
+  Tastiera:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Keyboard
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.enricodambrosio.archivio.tastiera
+        INFOPLIST_FILE: Keyboard/Info.plist
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: NO
   Archivio:
     type: application
     platform: iOS
     sources:
       - path: Sources
+    dependencies:
+      - target: Tastiera
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.enricodambrosio.archivio
