@@ -106,6 +106,13 @@ jobs:
             <true/>
             <key>stripSwiftSymbols</key>
             <true/>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.enricodambrosio.archivio</key>
+              <string>$PROFILE_NAME</string>
+              <key>com.enricodambrosio.archivio.tastiera</key>
+              <string>archivio_kb_store</string>
+            </dict>
           </dict>
           </plist>
           EOF
