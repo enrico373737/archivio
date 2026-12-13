@@ -24,6 +24,8 @@ jobs:
         run: brew install xcodegen
 
       - name: Generate Xcode project
+        env:
+          PROFILE_NAME: ${{ secrets.PROFILE_NAME }}
         run: xcodegen generate
 
       - name: Prepare App Store Connect key
