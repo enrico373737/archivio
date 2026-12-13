@@ -304,7 +304,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
-    // tentativo di ripresa del microfono: mai su thread principale, mai crash
+    // tentativo di ripresa del microfono: mai su thread principale, mai crash.
+    // Prova piu' strategie in ordine e scrive tutto nel diario (recov) che si legge con diag
     private func attemptRecovery(_ why: String) {
         DispatchQueue.global().async { [weak self] in
             guard let self = self else { return }
@@ -316,35 +317,70 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 return
             }
             self.fixTries += 1
-            // via leggera: se la sessione audio e' rimasta attiva, basta riaccendere il motore
-            // senza toccare la sessione (e riaccendere il tasto silenzioso se e' morto)
-            if silent?.isPlaying != true { startSilent() }
-            if let e = engine {
+            let s = AVAudioSession.sharedInstance()
+            self.recovAdd("\(why) n=\(self.fixTries) cat=\(s.category.rawValue) attiva=\(s.isOtherAudioPlaying ? "altroAudio" : "no")")
+            // via 0: riaccendi il tasto silenzioso se morto (tiene viva l'app e la sessione)
+            if self.silent?.isPlaying != true {
+                self.startSilent()
+                self.recovAdd("keepalive riavviato")
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            // via A: stessa sessione, stesso motore: togli il tap, riprepara, riaccendi
+            if let e = self.engine {
+                e.inputNode.removeTap(onBus: 0)
                 e.prepare()
-                try? e.start()
-                if audioHealthy() {
-                    fixTries = 0
-                    NSLog("Archivio: microfono ripreso via leggera (%@)", why)
+                var err: String?
+                do { try e.start() } catch { err = error.localizedDescription }
+                self.recovAdd("A stesso-motore: " + (err ?? (self.audioHealthy() ? "OK" : "partito ma non sano")))
+                if self.audioHealthy() {
+                    self.fixTries = 0
                     return
                 }
             }
-            // via completa: ricostruisce la sessione e il motore
-            let s = AVAudioSession.sharedInstance()
-            try? s.setCategory(.playAndRecord, mode: .default,
-                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-            try? s.setActive(true)
-            self.startSilent()
-            // motore vecchio malato: fermalo e buttilo, si ricrea da zero
-            if let e = self.engine, !self.audioHealthy() {
-                e.stop()
-                self.engine = nil
-            }
+            // via B: nuova istanza del motore SENZA toccare la sessione
+            self.engine?.stop()
+            self.engine = nil
             self.setupEngine()
+            self.recovAdd("B nuovo-motore: " + (self.engineError.isEmpty ? "OK" : self.engineError))
             if self.audioHealthy() {
                 self.fixTries = 0
-                NSLog("Archivio: microfono ripreso (%@) tentativo %d", why, self.fixTries)
+                return
+            }
+            // via C: spegni e riaccendi la sessione per intero, poi motore nuovo
+            try? s.setActive(false, options: [])
+            Thread.sleep(forTimeInterval: 0.4)
+            try? s.setCategory(.playAndRecord, mode: .default,
+                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            let e1: Error?
+            do { try s.setActive(true) } catch { e1 = error }
+            self.recovAdd("C riattivazione: " + (e1?.localizedDescription ?? "ok"))
+            self.startSilent()
+            self.engine = nil
+            self.setupEngine()
+            self.recovAdd("C nuovo-motore: " + (self.engineError.isEmpty ? "OK" : self.engineError))
+            if self.audioHealthy() {
+                self.fixTries = 0
+                return
             }
         }
+    }
+
+    // diario delle riprese: ultime 14 righe, si legge con diag
+    private var recovLog: [String] = []
+    private let recovSync = NSLock()
+    private func recovAdd(_ s: String) {
+        let t = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+        recovSync.lock()
+        recovLog.append("\(t) \(s)")
+        if recovLog.count > 14 { recovLog.removeFirst(recovLog.count - 14) }
+        recovSync.unlock()
+        NSLog("Archivio recov: \(s)")
+    }
+    private func recovDump() -> String {
+        recovSync.lock()
+        let s = recovLog.joined(separator: " | ")
+        recovSync.unlock()
+        return s
     }
 
     private func startSilent() {
@@ -819,6 +855,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         out += " pippossibile=" + (PiPManager.shared.possible ? "si" : "no")
         if !PiPManager.shared.lastError.isEmpty { out += " piperrore=" + PiPManager.shared.lastError }
         if !engineError.isEmpty { out += " motore=" + engineError }
+        if !recovLog.isEmpty { out += " recov=[" + recovDump() + "]" }
         out += " build=" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
         return out
     }
