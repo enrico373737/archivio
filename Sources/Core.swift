@@ -64,7 +64,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             // se iOS ha spento la sessione (chiamate, Siri, altra app) la riaccendiamo
             if AVAudioSession.sharedInstance().recordPermission == .granted {
                 try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                               options: [.defaultToSpeaker, .allowBluetooth])
+                                                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.audioActive = true
             }
@@ -243,7 +243,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             let session = AVAudioSession.sharedInstance()
             // unica categoria per tutta l'app: evita i cambi che fanno fallire il microfono
             try session.setCategory(.playAndRecord, mode: .default,
-                                    options: [.defaultToSpeaker, .allowBluetooth])
+                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             try session.setActive(true)
         } catch { }
         startSilent()
@@ -255,11 +255,17 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             self?.fullAudioReset()
         }
         // quando un'altra app smette di fare audio/video, iOS lo segnala anche in background:
-        // e' il momento giusto per riprendere il microfono
+        // e' il momento giusto per riprendere il microfono. E quando sta PER iniziare,
+        // liberiamo subito l'ingresso, cosi' WhatsApp riesce a registrare e la sessione resta viva
         NotificationCenter.default.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification,
                                                object: nil, queue: nil) { [weak self] n in
             let t = (n.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt) ?? 0
-            if t == AVAudioSession.SilenceSecondaryAudioHintType.end.rawValue {
+            if t == AVAudioSession.SilenceSecondaryAudioHintType.begin.rawValue {
+                DispatchQueue.global().async { [weak self] in
+                    self?.engine?.stop()
+                    self?.lastFix = Date()
+                }
+            } else {
                 self?.wakeAudio()
             }
         }
@@ -289,7 +295,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             Thread.sleep(forTimeInterval: 0.3)
             try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                           options: [.defaultToSpeaker, .allowBluetooth])
+                                                           options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             try? AVAudioSession.sharedInstance().setActive(true)
             self.engine?.stop()
             self.engine = nil
@@ -310,9 +316,22 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 return
             }
             self.fixTries += 1
+            // via leggera: se la sessione audio e' rimasta attiva, basta riaccendere il motore
+            // senza toccare la sessione (e riaccendere il tasto silenzioso se e' morto)
+            if silent?.isPlaying != true { startSilent() }
+            if let e = engine {
+                e.prepare()
+                try? e.start()
+                if audioHealthy() {
+                    fixTries = 0
+                    NSLog("Archivio: microfono ripreso via leggera (%@)", why)
+                    return
+                }
+            }
+            // via completa: ricostruisce la sessione e il motore
             let s = AVAudioSession.sharedInstance()
             try? s.setCategory(.playAndRecord, mode: .default,
-                               options: [.defaultToSpeaker, .allowBluetooth])
+                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             try? s.setActive(true)
             self.startSilent()
             // motore vecchio malato: fermalo e buttilo, si ricrea da zero
@@ -372,14 +391,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 delay += 4.0
             }
         } else {
-            // inizio chiamata: iOS mette in pausa l'audio. Fermiamo il motore in modo pulito
-            // (niente crash) e teniamo vivo il tasto silenzioso per non sospendere l'app
-            DispatchQueue.global().async { [weak self] in
-                guard let self = self else { return }
-                self.engine?.stop()
-                DispatchQueue.main.async { self.lastError = "audio in pausa (chiamata)" }
-                self.startSilent()
-            }
+            // inizio chiamata: iOS mette in pausa l'audio da solo, non fermiamo niente a mano
+            // (il motore lo riprendiamo alla fine con il cuccia automatico)
+            DispatchQueue.main.async { self.lastError = "audio in pausa (chiamata)" }
+            self.startSilent()
         }
     }
 
@@ -642,7 +657,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         try? FileManager.default.removeItem(atPath: path)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .default,
-                                options: [.defaultToSpeaker, .allowBluetooth])
+                                options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
         try? session.setActive(true)
         // riaccendi l'ingresso: il motore esiste gia' (creato in primo piano)
         if let ex = engine, !ex.isRunning { try? ex.start() }
