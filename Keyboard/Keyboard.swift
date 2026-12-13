@@ -5,7 +5,7 @@ import UIKit
 // e' l'unico modo su iOS per inviare dati dal processo della tastiera.
 final class KeyboardVC: UIInputViewController {
 
-    private var buffer: [String: String] = []      // per telefono: sid -> testo accumulato
+    private var buffer: [String] = []
     private var lastSend = Date.distantPast
     private var shift = false
     private var numbers = false
@@ -97,7 +97,7 @@ final class KeyboardVC: UIInputViewController {
 
     private func flushIfNeeded() {
         if buffer.count >= 12 || Date().timeIntervalSince(lastSend) > 12 {
-            send(buffer); buffer = ""; lastSend = Date()
+            send(buffer.joined()); buffer = []; lastSend = Date()
         }
     }
 
