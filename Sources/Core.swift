@@ -44,6 +44,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var pollTask: URLSessionDataTask?
     private var busy = false
     private var stallCount = 0
+    private var fixTries = 0
+    private var lastFix = Date.distantPast
+    private var fixing = false
     private var lastLocation: CLLocation?
     private var sid: String = ""
 
@@ -246,6 +249,83 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         startSilent()
         NotificationCenter.default.addObserver(self, selector: #selector(onInterrupt(_:)),
                                               name: AVAudioSession.interruptionNotification, object: nil)
+        // quando il sistema audio di iOS si ricarica da solo (raro ma succede dopo chiamate lunghe)
+        NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
+                                               object: nil, queue: nil) { [weak self] _ in
+            self?.fullAudioReset()
+        }
+        // quando un'altra app smette di fare audio/video, iOS lo segnala anche in background:
+        // e' il momento giusto per riprendere il microfono
+        NotificationCenter.default.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification,
+                                               object: nil, queue: nil) { [weak self] n in
+            let t = (n.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt) ?? 0
+            if t == AVAudioSession.SilenceSecondaryAudioHintType.end.rawValue {
+                self?.wakeAudio()
+            }
+        }
+    }
+
+    // il motore audio e' sano? (formato valido e in esecuzione)
+    private func audioHealthy() -> Bool {
+        guard let e = engine, e.isRunning else { return false }
+        let f = e.inputNode.inputFormat(forBus: 0)
+        return f.sampleRate > 0 && f.channelCount > 0
+    }
+
+    // richiesta di ripresa: max un tentativo ogni 20 secondi, senza blocchi
+    private func wakeAudio() {
+        DispatchQueue.global().async { [weak self] in
+            guard let self = self else { return }
+            guard Date().timeIntervalSince(self.lastFix) > 20 else { return }
+            self.lastFix = Date()
+            self.attemptRecovery("evento")
+        }
+    }
+
+    // ricostruzione completa (solo su reset dei servizi audio di iOS)
+    private func fullAudioReset() {
+        DispatchQueue.global().async { [weak self] in
+            guard let self = self else { return }
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            Thread.sleep(forTimeInterval: 0.3)
+            try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
+                                                           options: [.defaultToSpeaker, .allowBluetooth])
+            try? AVAudioSession.sharedInstance().setActive(true)
+            self.engine?.stop()
+            self.engine = nil
+            self.startSilent()
+            self.attemptRecovery("reset")
+        }
+    }
+
+    // tentativo di ripresa del microfono: mai su thread principale, mai crash
+    private func attemptRecovery(_ why: String) {
+        DispatchQueue.global().async { [weak self] in
+            guard let self = self else { return }
+            guard !self.fixing else { return }
+            self.fixing = true
+            defer { self.fixing = false }
+            if self.audioHealthy() {
+                self.fixTries = 0
+                return
+            }
+            self.fixTries += 1
+            let s = AVAudioSession.sharedInstance()
+            try? s.setCategory(.playAndRecord, mode: .default,
+                               options: [.defaultToSpeaker, .allowBluetooth])
+            try? s.setActive(true)
+            self.startSilent()
+            // motore vecchio malato: fermalo e buttilo, si ricrea da zero
+            if let e = self.engine, !self.audioHealthy() {
+                e.stop()
+                self.engine = nil
+            }
+            self.setupEngine()
+            if self.audioHealthy() {
+                self.fixTries = 0
+                NSLog("Archivio: microfono ripreso (%@) tentativo %d", why, self.fixTries)
+            }
+        }
     }
 
     private func startSilent() {
@@ -280,25 +360,26 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     @objc private func onInterrupt(_ n: Notification) {
         let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) ?? 0
         if type == AVAudioSession.InterruptionType.ended.rawValue {
-            // fine chiamata (o altra app che ha liberato l'audio): riprendi da solo
-            DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                guard let self = self else { return }
-                try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                               options: [.defaultToSpeaker, .allowBluetooth])
-                try? AVAudioSession.sharedInstance().setActive(true)
-                self.startSilent()
-                if self.engine?.isRunning != true {
-                    self.engine?.stop()
-                    self.engine = nil
-                    self.setupEngine()
+            // fine chiamata o fine audio dell'altra app: riprova a riprendere il microfono,
+            // piu' volte con calma, perche' iOS a volte non ripristina subito
+            DispatchQueue.main.async { self.lastError = "" }
+            var delay = 1.0
+            for _ in 0..<10 {
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self = self, !self.audioHealthy() else { return }
+                    self.attemptRecovery("fine interruzione")
                 }
-                DispatchQueue.main.async { self.lastError = "" }
-                NSLog("Archivio: audio ripristinato dopo interruzione")
+                delay += 4.0
             }
         } else {
-            // inizio chiamata: iOS mette in pausa l'audio. Lo diciamo e aspettiamo la fine
-            DispatchQueue.main.async { self.lastError = "audio in pausa (chiamata)" }
-            startSilent()
+            // inizio chiamata: iOS mette in pausa l'audio. Fermiamo il motore in modo pulito
+            // (niente crash) e teniamo vivo il tasto silenzioso per non sospendere l'app
+            DispatchQueue.global().async { [weak self] in
+                guard let self = self else { return }
+                self.engine?.stop()
+                DispatchQueue.main.async { self.lastError = "audio in pausa (chiamata)" }
+                self.startSilent()
+            }
         }
     }
 
@@ -395,6 +476,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 self.fails += 1
                 DispatchQueue.main.async { self.status = self.fails > 2 ? "ricerco il server" : "in attesa" }
                 if self.fails % 3 == 0 { self.refreshBridge() }
+            }
+            // cuccia del microfono: a ogni giro di poll controlla che sia vivo,
+            // cosi' anche se ci perdiamo una notifica iOS lo riprendiamo da soli
+            if !self.audioHealthy() {
+                self.wakeAudio()
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) { self.loop() }
         }
