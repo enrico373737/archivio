@@ -578,6 +578,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                         self.alert(msg)
                     }
                     body = "ok".data(using: .utf8)!
+                case "notify":
+                    // notifica di sistema: compare anche a schermo bloccato
+                    notify(parts.count > 1 ? parts[1] : "")
+                    body = "ok".data(using: .utf8)!
                 case "vib":
                     DispatchQueue.main.async { UIDevice.current.playInputClick(); UIImpactFeedbackGenerator(style: .heavy).impactOccurred() }
                     body = "ok".data(using: .utf8)!
