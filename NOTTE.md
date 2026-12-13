@@ -41,3 +41,10 @@ Telefono sveglio, build 61 installata. diag: `sessione=spenta keepalive=si forma
 - Tunnel trycloudflare morto (HTTP 530) dopo ~50 min; server locale sempre 200. Riavviato cloudflared.
 - Nuovo indirizzo: https://originally-courtesy-nor-charm.trycloudflare.com (health 200), pubblicato in archivio-config/url.txt (branch master).
 - Telefono sospeso dalle 00:43: riprenderà il polling quando si sveglia e leggerà il nuovo URL.
+
+## 06:54 — build 63
+Crash segnalato da Enrico premendo il microfono di WhatsApp con la 62: "Archivio si e' bloccato".
+Causa: la ricostruzione del motore (introdotta nella 62 per i buffer di zeri) chiamava
+`removeTap` mentre il callback del tap era ancora in esecuzione -> eccezione AVAudioEngine.
+Build 63: ricostruzione serializzata su coda dedicata, flag `rebuilding` (il callback esce subito),
+attesa di 150 ms prima di removeTap, un solo rebuild alla volta. Pubblicata e approvata.

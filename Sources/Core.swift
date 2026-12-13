@@ -47,6 +47,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var lastZeroFix = Date.distantPast
     private let micQueue = DispatchQueue(label: "archivio.mic.rebuild")
     private var rebuilding = false
+    private var rebuildTimes: [Double] = []
     @Published var notes: [String] = []
 
     // ── registratore continuo a segmenti: il microfono resta "preso" dall'app,
@@ -427,7 +428,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             guard let self = self else { return }
             self.recLog("cambio configurazione motore")
             self.micFix = "config cambiata"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.setupEngine() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.setupEngine() }
         }
     }
 
@@ -797,6 +798,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         micQueue.async { [weak self] in
             guard let self = self else { return }
             if self.rebuilding { return }
+            let now = Date().timeIntervalSince1970
+            self.rebuildTimes = self.rebuildTimes.filter { now - $0 < 60 }
+            if self.rebuildTimes.count >= 3 {
+                self.micFix = "troppi rebuild, attendo"
+                return
+            }
+            self.rebuildTimes.append(now)
             self.rebuilding = true
             defer { self.rebuilding = false }
             self.setupEngineNow()
@@ -836,9 +844,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         ringRate = fmt.sampleRate
         tapReady = true
-        inNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
+        inNode.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buf, _ in
             guard let self = self else { return }
             if self.rebuilding { return }
+            if buf.format.sampleRate > 0 { self.ringRate = buf.format.sampleRate }
             guard let ch = buf.floatChannelData?[0] else { return }
             let n = Int(buf.frameLength)
             if n <= 0 { return }
