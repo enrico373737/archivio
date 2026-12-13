@@ -56,3 +56,16 @@ Quindi CallKit risolve il microfono. Il problema residuo e' che WhatsApp, con un
 CallKit attiva, rifiuta di registrare vocali ("impossibile durante una chiamata").
 Opzioni: A) 65/67 = WhatsApp libero, mic da riaprire; B) 66 = mic sempre, WhatsApp vocali bloccati;
 C) PushToTalk (entitlement Apple) = nessuna "chiamata", mic in background -> da provare.
+## 15:30 — controllo diurno
+- tunnel OK (health=200), server OK
+- iphone 3914: build 66 (?), batteria 25%, mic test -> errore noto 2003329396 (motore audio non parte in background)
+- iphone 8103: connesso, batteria 70%, build non riportata
+- nessun nuovo crash nel crashlog
+
+## 19:16 controllo diurno
+- Dopo il riavvio di Briglia server e tunnel erano giù (0 processi, porta 8802 chiusa). Riavviato server (/tmp/srv6.log) e cloudflared (/tmp/tun6.log), nuovo indirizzo pubblicato su archivio-config (PUT 200).
+- raw.githubusercontent serve ancora la cache vecchia: i telefoni si aggiornano da soli al primo errore (3 tentativi).
+- Emulatore Android: attivo. Nessun crash iOS registrato.
+- 19:22 scoperto bug mio nell'app Android: l'indirizzo del server restava in cache 6 ore e non si rinnovava dopo un cambio tunnel. Corretto (in caso di errore la cache si azzera), compilato e verificato: l'app si e' ricollegata da sola al nuovo indirizzo, mic 5 s -> 4.99 s reale.
+- 19:16 /dev/kvm aveva perso i permessi dopo il riavvio: rimesso 666 (da rifare a ogni riavvio), emulatore riavviato.
+- iPhone: entrambi fermi (console vuota), si ricollegano da soli quando vengono usati.

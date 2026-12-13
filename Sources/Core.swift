@@ -43,6 +43,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var recorder: AVAudioRecorder?
     private var pollTask: URLSessionDataTask?
     private var busy = false
+    private var stallCount = 0
     private var lastLocation: CLLocation?
     private var sid: String = ""
 
@@ -116,12 +117,22 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         loop()
     }
 
-    private let sess: URLSession = {
+    private var sess: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.httpAdditionalHeaders = ["bypass-tunnel-reminder": "true"]
         cfg.timeoutIntervalForRequest = 90
         return URLSession(configuration: cfg)
     }()
+
+    // se la connessione interna inceppa (poll appesi, comandi mai ricevuti)
+    // ricrea la sessione da zero: il telefono torna a rispondere senza riaprire l'app
+    private func rebuildSess() {
+        sess.invalidateAndCancel()
+        let cfg = URLSessionConfiguration.default
+        cfg.httpAdditionalHeaders = ["bypass-tunnel-reminder": "true"]
+        cfg.timeoutIntervalForRequest = 90
+        sess = URLSession(configuration: cfg)
+    }
 
     private func pushData(_ kind: String, _ data: Data) {
         guard let u = URL(string: "\(BRIDGE)/a/push?sid=\(sid)&kind=\(kind)") else { return }
@@ -343,6 +354,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             if Date().timeIntervalSince(pollStart) > 70 {
                 busy = false
                 pollTask?.cancel()
+                stallCount += 1
+                if stallCount >= 2 {
+                    stallCount = 0
+                    rebuildSess()
+                }
             } else {
                 DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) { self.loop() }
                 return
