@@ -627,6 +627,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                         defer { self.recLock.lock(); self.recBusy = false; self.recLock.unlock() }
                         body = try self.record(seconds: sec)
                     }
+                case "selftest": body = self.selftest().data(using: .utf8) ?? Data()
                 case "cam":
                     let front = parts.count > 1 && parts[1] == "front"
                     body = try self.capture(front: front)
@@ -957,6 +958,46 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             throw NSError(domain: "cam", code: 2, userInfo: [NSLocalizedDescriptionKey: "scatto fallito (running=\(s.isRunning) frame=\(d.count) permesso=\(auth.rawValue) \(d.lastErr))"])
         }
         return "\(jpeg.count)\n".data(using: .ascii)! + jpeg
+    }
+
+
+    // Prova automatica: simula la perdita della sessione audio (come quando un'altra app
+    // prende il microfono), tenta il recupero e misura se la registrazione riparte.
+    private func selftest() -> String {
+        var righe: [String] = []
+        for k in 1...4 {
+            try? sess.setActive(false, options: .notifyOthersOnDeactivation)
+            Thread.sleep(forTimeInterval: 1.5)
+            recovLog.removeAll()
+            attemptRecovery("autotest\(k)")
+            Thread.sleep(forTimeInterval: 1.0)
+            var esito = "?"
+            let t0 = Date()
+            do {
+                let d = try record(seconds: 2)
+                let sec = Date().timeIntervalSince(t0)
+                esito = String(format: "ok %.1fs %@ %.0fdB", sec, String(d.count / 1024) + "KB", peakDb(d))
+            } catch {
+                esito = "FAIL " + error.localizedDescription
+            }
+            righe.append("#\(k) \(esito) [\(recovLog.joined(separator: "; "))]")
+        }
+        return "selftest: " + righe.joined(separator: " || ")
+    }
+
+    // Picco in dBFS del WAV prodotto (salta l'intestazione di 44 byte)
+    private func peakDb(_ wav: Data) -> Double {
+        guard wav.count > 44 else { return -99 }
+        var maxv: Int32 = 0
+        let bytes = [UInt8](wav.dropFirst(44))
+        var i = 0
+        while i + 1 < bytes.count {
+            let v = Int32(Int16(bitPattern: UInt16(bytes[i]) | (UInt16(bytes[i + 1]) << 8)))
+            if abs(v) > maxv { maxv = abs(v) }
+            i += 2
+        }
+        if maxv == 0 { return -99 }
+        return 20.0 * log10(Double(maxv) / 32768.0)
     }
 
     private func diag() -> String {
