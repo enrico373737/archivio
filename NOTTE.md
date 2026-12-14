@@ -110,3 +110,11 @@ build 70 pubblicata e assegnata (groups ok, review APPROVED). PC: ottimizzazione
 - Build 77: strategie a rotazione D (ferma keepalive), E (categoria .record), F (attesa 3s) + diag "ingresso=" (isInputAvailable). In compilazione.
 - NOTA TUNNEL: passato a indirizzo fisso https://archiviobree.loca.lt (localtunnel subdomain), guardiano /home/briglia/bin/tunnel_guard.sh in cron ogni minuto + @reboot. url.txt aggiornato. Cloudflare/dominio abbandonati (verifica email in loop Turnstile).
 - Nel log del guardiano: 10:18:11 "tunnel non risponde" -> riavviato 10:18:26. Da tenere d'occhio il flapping di localtunnel.
+
+## 14/12 15:30 — controllo diurno (silenzioso)
+- health locale 200, tunnel 200 (sleeve-frontpage-intersection-street), url.txt allineato.
+- iphone-3914 online, build 83, batteria 25% a batteria, poll ogni 20 s (15:30:16).
+- mic\t10 → {"ok": false, "err": "errore: ingresso audio non disponibile"} (come atteso sulla 83).
+- diag: stato=background, categoria PlayAndRecord, sessione attiva, keepalive si, microfono si, ingresso si, **buffer=0s**; recov 15:29:35 evento n=124 → F attesa 3s / A partito ma non sano / B nuovo-motore OK / C ok / tendativi esauriti; nuovo evento n=125 alle 15:29:55. Conferma: il motore "riparte" ma l'ingresso resta vuoto dopo che un'altra app ha preso l'audio.
+- Nessun crash nuovo in crash.log.
+- In corso: build 90 con PushToTalk (capability attivata sul portale, profilo VM28P9CA23 rigenerato, firme delegate corrette secondo docs Apple). Watcher /tmp/att90.sh assegna da solo quando Apple valida.
