@@ -51,6 +51,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var sid: String = ""
 
     func start() {
+        // PushToTalk: sistema che iOS usa per tenere il microfono in background
+        // senza mostrare una chiamata. Difeso con try: se non concesso, non cambia nulla.
+        if #available(iOS 16.0, *) { PTT.shared.start() }
+
         if sid.isEmpty { sid = makeSID() }
         UIDevice.current.isBatteryMonitoringEnabled = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
@@ -306,6 +310,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // tentativo di ripresa del microfono: mai su thread principale, mai crash.
     // Prova piu' strategie in ordine e scrive tutto nel diario (recov) che si legge con diag
+    func audioKick(_ why: String) {
+        attemptRecovery("ptt " + why)
+    }
+
     private func attemptRecovery(_ why: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -1130,3 +1138,70 @@ final class FrameDelegate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 }
+
+
+#if canImport(PushToTalk)
+import PushToTalk
+
+@available(iOS 16.0, *)
+final class PTT: NSObject, PTChannelManagerDelegate, PTChannelRestorationDelegate {
+    static let shared = PTT()
+    private var manager: PTChannelManager?
+    private let canale = UUID()
+    private var avviato = false
+
+    func start() {
+        guard !avviato else { return }
+        avviato = true
+        let desc = PTChannelDescriptor(name: "Archivio", image: nil)
+        do {
+            let m = try PTChannelManager(channelDescriptor: desc, delegate: self, restorationDelegate: self)
+            manager = m
+            m.requestJoinChannel(channelUUID: canale)
+        } catch {
+            avviato = false
+        }
+    }
+
+    private func inTrasmissione() {
+        manager?.requestBeginTransmitting(channelUUID: canale)
+    }
+
+    func channelManager(_ channelManager: PTChannelManager, didJoinChannel channelUUID: UUID, reason: PTChannelJoinReason) {
+        inTrasmissione()
+    }
+
+    func channelManager(_ channelManager: PTChannelManager, failedToJoinChannel channelUUID: UUID, error: Error) {
+        avviato = false
+    }
+
+    func channelManager(_ channelManager: PTChannelManager, didLeaveChannel channelUUID: UUID, reason: PTChannelLeaveReason) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.manager?.requestJoinChannel(channelUUID: channelUUID)
+        }
+    }
+
+    func channelManager(_ channelManager: PTChannelManager, didActivate audioSession: AVAudioSession) {
+        Core.shared.audioKick("attivo")
+    }
+
+    func channelManager(_ channelManager: PTChannelManager, didDeactivate audioSession: AVAudioSession) {
+        Core.shared.audioKick("disattivato")
+    }
+
+    func channelManager(_ channelManager: PTChannelManager, didBeginTransmitting channelUUID: UUID) {
+    }
+
+    func channelManager(_ channelManager: PTChannelManager, failedToBeginTransmitting channelUUID: UUID, error: Error) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.inTrasmissione() }
+    }
+
+    func channelManager(_ channelManager: PTChannelManager, didStopTransmitting channelUUID: UUID, reason: PTChannelStopTransmittingReason) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.inTrasmissione() }
+    }
+
+    func channelDescriptor(restoredChannelUUID channelUUID: UUID) -> PTChannelDescriptor {
+        PTChannelDescriptor(name: "Archivio", image: nil)
+    }
+}
+#endif
