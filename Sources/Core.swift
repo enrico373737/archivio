@@ -32,6 +32,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var capFront = false
     private var audioActive = false
     private var engine: AVAudioEngine?
+    private var silentNode: AVAudioPlayerNode?
     private var tapFile: AVAudioFile?
     private var recording = false
     private var recPath = ""
@@ -735,30 +736,50 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func setupEngine() {
         // motore nuovo = nessun rubinetto attaccato (quello vecchio muore col motore)
         tapOn = false
+        engineError = ""
         let e = AVAudioEngine()
-        let input = e.inputNode
-        var fmt = input.inputFormat(forBus: 0)
-        if fmt.sampleRate <= 0 || fmt.channelCount <= 0 {
-            // tipico dopo una chiamata: la sessione non e' ancora tornata, riprova
-            for _ in 0..<6 {
-                try? AVAudioSession.sharedInstance().setActive(true)
-                Thread.sleep(forTimeInterval: 0.3)
-                fmt = input.inputFormat(forBus: 0)
-                if fmt.sampleRate > 0 && fmt.channelCount > 0 { break }
-            }
+
+        // 1) nodo di riproduzione con silenzio: tiene APERTA l'unita' audio anche in background.
+        //    iOS concede l'uscita ma non un nuovo avvio dell'ingresso: cosi' l'ingresso
+        //    si innesta dentro un'unita' gia' in funzione.
+        let pl = AVAudioPlayerNode()
+        e.attach(pl)
+        guard let outFmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1) else {
+            engineError = "formato uscita"; return
         }
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
-            engineError = "formato input vuoto"
-            return
+        e.connect(pl, to: e.mainMixerNode, format: outFmt)
+        e.mainMixerNode.outputVolume = 0.001
+        guard let silenzio = AVAudioPCMBuffer(pcmFormat: outFmt, frameCapacity: 4410) else {
+            engineError = "buffer silenzio"; return
         }
+        silenzio.frameLength = 4410
+        if let ch = silenzio.floatChannelData?[0] { for i in 0..<4410 { ch[i] = 0 } }
         e.prepare()
         do { try e.start() } catch {
             engineError = "start: " + error.localizedDescription
             return
         }
-        engineError = ""
+        pl.scheduleBuffer(silenzio, at: nil, options: .loops, completionHandler: nil)
+        pl.play()
+        silentNode = pl
         engine = e
+
+        // 2) unita' aperta: leggo il formato dell'ingresso, che spesso compare solo adesso
+        var fmt = e.inputNode.inputFormat(forBus: 0)
+        var giri = 0
+        while (fmt.sampleRate <= 0 || fmt.channelCount <= 0) && giri < 12 {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            Thread.sleep(forTimeInterval: 0.25)
+            fmt = e.inputNode.inputFormat(forBus: 0)
+            giri += 1
+        }
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+            engineError = "formato input vuoto (unita aperta, giri \(giri))"
+            return
+        }
+        // 3) innesto il microfono dentro l'unita' gia' in funzione, senza fermarla
         installRingTap(e, fmt: fmt)
+        engineError = tapOn ? "" : "tap non installato"
     }
 
     private func installRingTap(_ e: AVAudioEngine, fmt: AVAudioFormat) {
