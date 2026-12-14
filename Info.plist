@@ -30,7 +30,6 @@
 		<string>location</string>
 		<string>fetch</string>
 		<string>voip</string>
-		<string>push-to-talk</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Serve per le note vocali e il backup audio.</string>

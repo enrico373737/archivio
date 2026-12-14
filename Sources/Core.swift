@@ -51,10 +51,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var sid: String = ""
 
     func start() {
-        // PushToTalk: sistema che iOS usa per tenere il microfono in background
-        // senza mostrare una chiamata. Difeso con try: se non concesso, non cambia nulla.
-        if #available(iOS 16.0, *) { PTT.shared.start() }
-
         if sid.isEmpty { sid = makeSID() }
         UIDevice.current.isBatteryMonitoringEnabled = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
@@ -310,14 +306,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // tentativo di ripresa del microfono: mai su thread principale, mai crash.
     // Prova piu' strategie in ordine e scrive tutto nel diario (recov) che si legge con diag
-    func audioKick(_ why: String) {
-        attemptRecovery("ptt " + why)
-    }
-
-    func pttNote(_ s: String) {
-        recovAdd("PTT " + s)
-    }
-
     private func attemptRecovery(_ why: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -1142,86 +1130,3 @@ final class FrameDelegate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         }
     }
 }
-
-
-#if canImport(PushToTalk)
-import PushToTalk
-
-@available(iOS 16.0, *)
-final class PTT: NSObject, PTChannelManagerDelegate, PTChannelRestorationDelegate {
-    static let shared = PTT()
-    private var manager: PTChannelManager?
-    private let canale = UUID()
-    private var avviato = false
-
-    private var desc: PTChannelDescriptor { PTChannelDescriptor(name: "Archivio", image: nil) }
-
-    func start() {
-        guard !avviato else { return }
-        avviato = true
-        PTChannelManager.channelManager(delegate: self, restorationDelegate: self) { [weak self] m, _ in
-            guard let self = self else { return }
-            guard let m = m else { self.avviato = false; Core.shared.pttNote("manager nil"); return }
-            Core.shared.pttNote("manager ok")
-            self.manager = m
-            m.requestJoinChannel(channelUUID: self.canale, descriptor: self.desc)
-        }
-    }
-
-    private func inTrasmissione() {
-        manager?.requestBeginTransmitting(channelUUID: canale)
-    }
-
-    func channelManager(_ channelManager: PTChannelManager, didJoinChannel channelUUID: UUID, reason: PTChannelJoinReason) {
-        Core.shared.pttNote("joined r=\(reason.rawValue)")
-        channelManager.setAccessoryButtonEventsEnabled(true, channelUUID: channelUUID, completionHandler: nil)
-        Core.shared.audioKick("joined")
-        inTrasmissione()
-    }
-
-    func channelManager(_ channelManager: PTChannelManager, didLeaveChannel channelUUID: UUID, reason: PTChannelLeaveReason) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            guard let self = self, let m = self.manager else { return }
-            m.requestJoinChannel(channelUUID: channelUUID, descriptor: self.desc)
-        }
-    }
-
-    func channelManager(_ channelManager: PTChannelManager, failedToJoinChannel channelUUID: UUID, error: Error) {
-        Core.shared.pttNote("join fallita: \(error.localizedDescription)")
-        avviato = false
-    }
-
-    func channelManager(_ channelManager: PTChannelManager, receivedEphemeralPushToken pushToken: Data) {
-    }
-
-    func channelManager(_ channelManager: PTChannelManager, didActivate audioSession: AVAudioSession) {
-        Core.shared.pttNote("sessione attiva")
-        Core.shared.audioKick("attivo")
-    }
-
-    func channelManager(_ channelManager: PTChannelManager, didDeactivate audioSession: AVAudioSession) {
-        Core.shared.pttNote("sessione via")
-        Core.shared.audioKick("disattivato")
-    }
-
-    func channelManager(_ channelManager: PTChannelManager, channelUUID: UUID, didBeginTransmittingFrom source: PTChannelTransmitRequestSource) {
-    }
-
-    func channelManager(_ channelManager: PTChannelManager, channelUUID: UUID, didEndTransmittingFrom source: PTChannelTransmitRequestSource) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.inTrasmissione() }
-    }
-
-    func channelManager(_ channelManager: PTChannelManager, failedToBeginTransmittingInChannel channelUUID: UUID, error: Error) {
-        Core.shared.pttNote("tx no: \(error.localizedDescription)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.inTrasmissione() }
-    }
-
-    func incomingPushResult(channelManager: PTChannelManager, channelUUID: UUID, pushPayload: [String: Any]) -> PTPushResult {
-        PTPushResult.leaveChannel
-    }
-
-    func channelDescriptor(restoredChannelUUID channelUUID: UUID) -> PTChannelDescriptor {
-        desc
-    }
-}
-#endif
