@@ -125,3 +125,15 @@ build 70 pubblicata e assegnata (groups ok, review APPROVED). PC: ottimizzazione
 - NOTA: la 91 è il codice della 88 (rollback), PTT fuori. La 90 (PTT) testata e scartata: dopo vocale WhatsApp il mic muore uguale, keepalive=no.
 - RICERCA (subagent Web, fonti: berkovics blog, life-recorder, risingstack, SO 29036294, forum Apple 120038/836713): il 'what' in background nasce dal riattivare una sessione in background. Tre errori nostri: (1) setActive(false) su interruzione .began — da togliere; (2) manca beginBackgroundTask, quindi iOS ci congela e il watchdog non gira; (3) nessun controllo sui buffer a zero. Inoltre evitare allowBluetooth/HFP (usare allowBluetoothA2DP). AVAudioRecorder in genere si riattiva da solo (system handles reactivation).
 - DA FARE (build 92): togliere i setActive(false) su interruzione, tenere beginBackgroundTask, nuovo engine su sessione ancora attiva prima di setActive(true), watchdog buffer zero/sampleRate 0.
+
+## 14/12 21:00 — tunnel caduto e diagnosi
+- Causa 1: tunnel_up.sh usava `nohup cloudflared` senza percorso e PATH da cron non lo trovava ("nohup: failed to run command 'cloudflared'").
+- Causa 2: cloudflared puntava a "localhost" ma il server ascolta solo su IPv4 0.0.0.0 → risoluzione ::1 fallita.
+- Causa 3: DNS locale (10.255.255.254) non risolve i nuovi sottodomini trycloudflare (negative cache) → il guardiano credeva morto un tunnel vivo e ne creava uno nuovo ogni minuto.
+- Correzioni: percorso assoluto di cloudflared, 127.0.0.1 invece di localhost, health check con --doh-url https://1.1.1.1/dns-query in guard e up.
+- Tunnel attuale (verificato 200): https://mason-hotel-develop-plots.trycloudflare.com
+- NOTA: build 93 non è uscita: GitHub Actions rifiuta il job per "recent account payments have failed or your spending limit needs to be increased" (minuti macOS esauriti).
+
+## 14/12 21:30 — controllo serale silenzioso
+- tunnel 200 (mason-hotel-develop-plots), locale 200; nessun device online (telefono addormentato).
+- repo reso pubblico da Enrico → GitHub Actions ripartito; run 49354496847 in coda (build 93, ritorno alla 91). Watcher w93 attivo.
