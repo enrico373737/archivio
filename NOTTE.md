@@ -102,3 +102,11 @@ build 70 pubblicata e assegnata (groups ok, review APPROVED). PC: ottimizzazione
 - Conferma: durante il vocale WhatsApp l'ingresso e' occupato -> nuovo motore da "formato input vuoto"; setActive fallisce ("Session activation failed") perche' altro audio attivo. Poi, quando WhatsApp rilascia, torna.
 - mic\t5 alle 09:31: 5,00 s reali, -8,4 dB, 62 KB. Microfono sano ora.
 - CONCLUSIONE: serve ritentativo periodico dopo l'interruzione (ogni 20 s per alcuni minuti), non un solo colpo. -> build 76.
+
+## 10:19-10:21 — build 76 in campo: crash risolto, microfono ancora no
+- Crash "Archivio bloccato" della 75 spiegato: removeTap su tap NON installato lancia eccezione ObjC -> chiusura app. Fix in 76 (flag tapOn).
+- 76 installata da Enrico; vocale alle ~10:18. diag: nessun crash, ritentativi ogni 20 s attivi (n=1,2,3), ma B e C falliscono SEMPRE con 'what' (2003329396) anche con attiva=no e "C riattivazione: ok". mic\t5 alle 10:19 fallito ("registratore: no").
+- Quindi: la sessione dice attiva, ma l'IO audio non riparte in background dopo l'interruzione. Il diag mostra microfono=si (engine isRunning con formato valido) ma l'IO e' congelato: audioHealthy non basta come misura.
+- Build 77: strategie a rotazione D (ferma keepalive), E (categoria .record), F (attesa 3s) + diag "ingresso=" (isInputAvailable). In compilazione.
+- NOTA TUNNEL: passato a indirizzo fisso https://archiviobree.loca.lt (localtunnel subdomain), guardiano /home/briglia/bin/tunnel_guard.sh in cron ogni minuto + @reboot. url.txt aggiornato. Cloudflare/dominio abbandonati (verifica email in loop Turnstile).
+- Nel log del guardiano: 10:18:11 "tunnel non risponde" -> riavviato 10:18:26. Da tenere d'occhio il flapping di localtunnel.
