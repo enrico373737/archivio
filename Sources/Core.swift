@@ -325,9 +325,14 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 self.recovAdd("keepalive riavviato")
                 Thread.sleep(forTimeInterval: 0.5)
             }
-            // via A: stessa sessione, stesso motore: togli il tap, riprepara, riaccendi
+            // via A: stessa sessione, stesso motore: riprepara e riaccendi.
+            // Il tap si toglie SOLO se c'e' davvero: toglierlo quando non c'e'
+            // lancia un'eccezione Objective-C che fa chiudere l'app.
             if let e = self.engine {
-                e.inputNode.removeTap(onBus: 0)
+                if self.tapOn {
+                    e.inputNode.removeTap(onBus: 0)
+                    self.tapOn = false
+                }
                 e.prepare()
                 var err: String?
                 do { try e.start() } catch { err = error.localizedDescription }
@@ -384,6 +389,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // diario delle riprese: ultime 20 righe, si legge con diag
     private var recovLog: [String] = []
+    private var tapOn = false
     private let recovSync = NSLock()
     private func recovAdd(_ s: String) {
         let t = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
@@ -778,10 +784,14 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             try? tf.write(from: buf)
         }
         recording = true
+        tapOn = true
         Thread.sleep(forTimeInterval: seconds)
         recording = false
         Thread.sleep(forTimeInterval: 0.25)
-        inNode.removeTap(onBus: 0)
+        if tapOn {
+            inNode.removeTap(onBus: 0)
+            tapOn = false
+        }
         tapFile = nil
         var d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
         if d.count < 500 {
