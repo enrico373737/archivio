@@ -325,6 +325,23 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 self.recovAdd("keepalive riavviato")
                 Thread.sleep(forTimeInterval: 0.5)
             }
+            // a rotazione, una prova diversa a ogni giro (n=1,2,3,4, poi ripete)
+            let round = (self.fixTries - 1) % 4
+            if round == 1 {
+                // via D: ferma il tappo silenzioso, a volte e' lui a tenere occupata l'uscita
+                self.silent?.stop()
+                self.recovAdd("D keepalive fermato")
+                Thread.sleep(forTimeInterval: 1.0)
+            } else if round == 2 {
+                // via E: categoria di sola registrazione per un istante
+                try? s.setCategory(.record, mode: .default, options: [])
+                self.recovAdd("E categoria record")
+                Thread.sleep(forTimeInterval: 0.5)
+            } else if round == 3 {
+                // via F: attesa lunga, lascia assestare il sistema
+                Thread.sleep(forTimeInterval: 3.0)
+                self.recovAdd("F attesa 3s")
+            }
             // via A: stessa sessione, stesso motore: riprepara e riaccendi.
             // Il tap si toglie SOLO se c'e' davvero: toglierlo quando non c'e'
             // lancia un'eccezione Objective-C che fa chiudere l'app.
@@ -373,9 +390,14 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                     return
                 }
             }
-            // ancora niente: riprova fra 20 secondi (fino a 15 giri, circa 5 minuti).
-            // Serve perche' quando un'altra app registra, l'ingresso resta occupato
-            // e torna libero solo quando quella finisce.
+            // ancora niente: ripristina la categoria normale, riaccendi il keepalive se
+            // l'avevamo spento, e riprova fra 20 secondi (fino a 15 giri, circa 5 minuti).
+            if round == 2 {
+                try? s.setCategory(.playAndRecord, mode: .default,
+                                   options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                try? s.setActive(true)
+            }
+            if self.silent?.isPlaying != true { self.startSilent() }
             if self.fixTries < 15 {
                 self.recovAdd("riprovo fra 20s")
                 DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [weak self] in
@@ -882,6 +904,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         out += " pippossibile=" + (PiPManager.shared.possible ? "si" : "no")
         if !PiPManager.shared.lastError.isEmpty { out += " piperrore=" + PiPManager.shared.lastError }
         if !engineError.isEmpty { out += " motore=" + engineError }
+        out += " ingresso=" + (sess.isInputAvailable ? "si" : "no")
         if !recovLog.isEmpty { out += " recov=[" + recovDump() + "]" }
         out += " build=" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
         return out
