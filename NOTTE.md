@@ -118,3 +118,10 @@ build 70 pubblicata e assegnata (groups ok, review APPROVED). PC: ottimizzazione
 - diag: stato=background, categoria PlayAndRecord, sessione attiva, keepalive si, microfono si, ingresso si, **buffer=0s**; recov 15:29:35 evento n=124 → F attesa 3s / A partito ma non sano / B nuovo-motore OK / C ok / tendativi esauriti; nuovo evento n=125 alle 15:29:55. Conferma: il motore "riparte" ma l'ingresso resta vuoto dopo che un'altra app ha preso l'audio.
 - Nessun crash nuovo in crash.log.
 - In corso: build 90 con PushToTalk (capability attivata sul portale, profilo VM28P9CA23 rigenerato, firme delegate corrette secondo docs Apple). Watcher /tmp/att90.sh assegna da solo quando Apple valida.
+
+## 14/12 18:30 — controllo serale (silenzioso)
+- health locale 200, tunnel 200 (sleeve-frontpage-intersection-street), iphone-3914 online build 91, poll ogni 20 s (18:30:11).
+- mic\t10 → FAIL: motore audio non parte, 2003329396 ('what'); diag: sessione=attiva, keepalive=si, ingresso=si.
+- NOTA: la 91 è il codice della 88 (rollback), PTT fuori. La 90 (PTT) testata e scartata: dopo vocale WhatsApp il mic muore uguale, keepalive=no.
+- RICERCA (subagent Web, fonti: berkovics blog, life-recorder, risingstack, SO 29036294, forum Apple 120038/836713): il 'what' in background nasce dal riattivare una sessione in background. Tre errori nostri: (1) setActive(false) su interruzione .began — da togliere; (2) manca beginBackgroundTask, quindi iOS ci congela e il watchdog non gira; (3) nessun controllo sui buffer a zero. Inoltre evitare allowBluetooth/HFP (usare allowBluetoothA2DP). AVAudioRecorder in genere si riattiva da solo (system handles reactivation).
+- DA FARE (build 92): togliere i setActive(false) su interruzione, tenere beginBackgroundTask, nuovo engine su sessione ancora attiva prima di setActive(true), watchdog buffer zero/sampleRate 0.

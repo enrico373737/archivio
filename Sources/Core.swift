@@ -64,7 +64,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             // se iOS ha spento la sessione (chiamate, Siri, altra app) la riaccendiamo
             if AVAudioSession.sharedInstance().recordPermission == .granted {
                 try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                                               options: [.defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers])
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.audioActive = true
             }
@@ -72,6 +72,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 self.engine?.stop()
                 self.engine = nil
                 self.setupEngine()
+            }
+            self.tieniVivo()
+            self.ringLock.lock(); let rc = self.ring.count; self.ringLock.unlock()
+            if rc == self.lastRingSeen { self.fermo += 1 } else { self.fermo = 0; self.lastRingSeen = rc }
+            if self.fermo >= 3 && !self.audioHealthy() {
+                self.fermo = 0
+                self.attemptRecovery("buffer fermo")
             }
         }
         NotificationCenter.default.addObserver(forName: .AVCaptureSessionWasInterrupted, object: nil, queue: .main) { note in
@@ -243,10 +250,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             let session = AVAudioSession.sharedInstance()
             // unica categoria per tutta l'app: evita i cambi che fanno fallire il microfono
             try session.setCategory(.playAndRecord, mode: .default,
-                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                    options: [.defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers])
             try session.setActive(true)
         } catch { }
         startSilent()
+        tieniVivo()
         NotificationCenter.default.addObserver(self, selector: #selector(onInterrupt(_:)),
                                               name: AVAudioSession.interruptionNotification, object: nil)
         // quando il sistema audio di iOS si ricarica da solo (raro ma succede dopo chiamate lunghe)
@@ -295,7 +303,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             Thread.sleep(forTimeInterval: 0.3)
             try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                           options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                                           options: [.defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers])
             try? AVAudioSession.sharedInstance().setActive(true)
             self.engine?.stop()
             self.engine = nil
@@ -374,12 +382,14 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             if s.isOtherAudioPlaying {
                 self.recovAdd("C saltata: altro audio in corso")
             } else {
-                try? s.setActive(false, options: [])
-                Thread.sleep(forTimeInterval: 0.4)
-                try? s.setCategory(.playAndRecord, mode: .default,
-                                   options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
                 var e1: Error?
                 do { try s.setActive(true) } catch { e1 = error }
+                if e1 != nil {
+                    Thread.sleep(forTimeInterval: 0.4)
+                    try? s.setCategory(.playAndRecord, mode: .default,
+                                       options: [.defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers])
+                    do { try s.setActive(true); e1 = nil } catch { e1 = error }
+                }
                 self.recovAdd("C riattivazione: " + (e1?.localizedDescription ?? "ok"))
                 self.startSilent()
                 self.engine = nil
@@ -394,7 +404,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             // l'avevamo spento, e riprova fra 20 secondi (fino a 15 giri, circa 5 minuti).
             if round == 2 {
                 try? s.setCategory(.playAndRecord, mode: .default,
-                                   options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                   options: [.defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers])
                 try? s.setActive(true)
             }
             if self.silent?.isPlaying != true { self.startSilent() }
@@ -415,6 +425,21 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // diario delle riprese: ultime 20 righe, si legge con diag
     private var recovLog: [String] = []
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
+    private var lastRingSeen = -1
+    private var fermo = 0
+
+    // tiene l'app viva in background quando l'audio si ferma (senza questo iOS ci congela
+    // dopo pochi secondi e i tentativi di ripresa non partono nemmeno)
+    func tieniVivo() {
+        guard bgTask == .invalid else { return }
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "archivio-audio") { [weak self] in
+            guard let self = self else { return }
+            if self.bgTask != .invalid { UIApplication.shared.endBackgroundTask(self.bgTask) }
+            self.bgTask = .invalid
+            DispatchQueue.main.async { self.tieniVivo() }
+        }
+    }
     private var tapOn = false
     // buffer continuo: gli ultimi minuti di audio, riempito da un rubinetto sempre attaccato.
     // Serve a non liberare mai l'ingresso audio (se lo liberiamo, iOS in background non ce lo ridà).
@@ -817,7 +842,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         try? FileManager.default.removeItem(atPath: path)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .default,
-                                options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                options: [.defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers])
         try? session.setActive(true)
         // riaccendi l'ingresso: il motore esiste gia' (creato in primo piano)
         if let ex = engine, !ex.isRunning { try? ex.start() }
