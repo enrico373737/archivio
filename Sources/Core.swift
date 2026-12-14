@@ -351,7 +351,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             Thread.sleep(forTimeInterval: 0.4)
             try? s.setCategory(.playAndRecord, mode: .default,
                                options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-            let e1: Error?
+            var e1: Error?
             do { try s.setActive(true) } catch { e1 = error }
             self.recovAdd("C riattivazione: " + (e1?.localizedDescription ?? "ok"))
             self.startSilent()
