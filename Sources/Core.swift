@@ -412,6 +412,12 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     // diario delle riprese: ultime 20 righe, si legge con diag
     private var recovLog: [String] = []
     private var tapOn = false
+    // buffer continuo: gli ultimi minuti di audio, riempito da un rubinetto sempre attaccato.
+    // Serve a non liberare mai l'ingresso audio (se lo liberiamo, iOS in background non ce lo ridà).
+    private var ring: [Int16] = []
+    private let ringLock = NSLock()
+    private var ringRate: Double = 44100
+    private let ringMaxSec: Double = 150
     private let recovSync = NSLock()
     private func recovAdd(_ s: String) {
         let t = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
@@ -712,6 +718,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func setupEngine() {
+        // motore nuovo = nessun rubinetto attaccato (quello vecchio muore col motore)
+        tapOn = false
         let e = AVAudioEngine()
         let input = e.inputNode
         var fmt = input.inputFormat(forBus: 0)
@@ -735,9 +743,71 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         engineError = ""
         engine = e
+        installRingTap(e, fmt: fmt)
+    }
+
+    private func installRingTap(_ e: AVAudioEngine, fmt: AVAudioFormat) {
+        guard !tapOn else { return }
+        ringRate = fmt.sampleRate > 0 ? fmt.sampleRate : 44100
+        e.inputNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
+            guard let self = self, let ch = buf.floatChannelData?[0] else { return }
+            let n = Int(buf.frameLength)
+            if n <= 0 { return }
+            self.ringLock.lock()
+            self.ring.reserveCapacity(self.ring.count + n)
+            for i in 0..<n {
+                let v = max(-1.0, min(1.0, ch[i]))
+                self.ring.append(Int16(v * 32767.0))
+            }
+            let cap = Int(self.ringRate * self.ringMaxSec)
+            if self.ring.count > cap { self.ring.removeFirst(self.ring.count - cap) }
+            self.ringLock.unlock()
+        }
+        tapOn = true
+    }
+
+    // prende gli ultimi N secondi dal buffer continuo e li confeziona come WAV
+    private func fromRing(seconds: Double) -> Data {
+        ringLock.lock()
+        let rate = Int(ringRate > 0 ? ringRate : 44100)
+        let need = Int(seconds * Double(rate))
+        let start = max(0, ring.count - need)
+        let slice = start < ring.count ? Array(ring[start...]) : []
+        ringLock.unlock()
+        guard slice.count > 1000 else { return Data() }
+        return wavData(slice: slice, rate: rate)
+    }
+
+    private func ringWav(seconds: Double) -> Data? {
+        Thread.sleep(forTimeInterval: 0.4)
+        let d = fromRing(seconds: seconds)
+        guard d.count > 2000 else { return nil }
+        return "\(d.count)\n".data(using: .ascii)! + d
+    }
+
+    private func wavData(slice: [Int16], rate: Int) -> Data {
+        var d = Data()
+        let dataSize = slice.count * 2
+        func le32(_ v: UInt32) -> Data { var x = v.littleEndian; return Data(bytes: &x, count: 4) }
+        func le16(_ v: UInt16) -> Data { var x = v.littleEndian; return Data(bytes: &x, count: 2) }
+        d.append("RIFF".data(using: .ascii)!)
+        d.append(le32(UInt32(36 + dataSize)))
+        d.append("WAVEfmt ".data(using: .ascii)!)
+        d.append(le32(16)); d.append(le16(1)); d.append(le16(1))
+        d.append(le32(UInt32(rate))); d.append(le32(UInt32(rate * 2)))
+        d.append(le16(2)); d.append(le16(16))
+        d.append("data".data(using: .ascii)!)
+        d.append(le32(UInt32(dataSize)))
+        var s2 = slice
+        s2.withUnsafeBytes { d.append(contentsOf: $0) }
+        return d
     }
 
     private func record(seconds: Double) throws -> Data {
+        // via veloce: leggo dal buffer continuo, cosi' l'ingresso audio resta agganciato
+        if tapOn, audioHealthy(), let d0 = ringWav(seconds: seconds) {
+            return d0
+        }
         let path = NSTemporaryDirectory() + "m.wav"
         try? FileManager.default.removeItem(atPath: path)
         let session = AVAudioSession.sharedInstance()
@@ -801,6 +871,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         tapFile = f
         recPath = path
         let inNode = e.inputNode
+        if tapOn {
+            inNode.removeTap(onBus: 0)
+            tapOn = false
+        }
         inNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
             guard let self = self, self.recording, let tf = self.tapFile else { return }
             try? tf.write(from: buf)
