@@ -1205,7 +1205,7 @@ final class PTT: NSObject, PTChannelManagerDelegate, PTChannelRestorationDelegat
     }
 
     func incomingPushResult(channelManager: PTChannelManager, channelUUID: UUID, pushPayload: [String: Any]) -> PTPushResult {
-        .idle
+        PTPushResult.leaveChannel
     }
 
     func channelDescriptor(restoredChannelUUID channelUUID: UUID) -> PTChannelDescriptor {
