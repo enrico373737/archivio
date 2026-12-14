@@ -32,7 +32,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var capFront = false
     private var audioActive = false
     private var engine: AVAudioEngine?
-    private var silentNode: AVAudioPlayerNode?
     private var tapFile: AVAudioFile?
     private var recording = false
     private var recPath = ""
@@ -360,21 +359,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                     return
                 }
             }
-            // via B: nuova istanza del motore SENZA toccare la sessione.
-            // Dopo un'interruzione vera (vocale WhatsApp) l'ingresso resta senza formato
-            // per qualche istante: si riprova finche' il formato non torna disponibile.
-            var riuscito = false
-            var tentativiFormato = 0
-            for _ in 0..<32 {
-                self.engine?.stop()
-                self.engine = nil
-                self.setupEngine()
-                tentativiFormato += 1
-                if self.audioHealthy() { riuscito = true; break }
-                if !self.engineError.contains("formato input vuoto") && !self.engineError.isEmpty { break }
-                Thread.sleep(forTimeInterval: 0.25)
-            }
-            self.recovAdd("B nuovo-motore: " + (riuscito ? "OK (tentativi \(tentativiFormato))" : self.engineError))
+            // via B: nuova istanza del motore SENZA toccare la sessione
+            self.engine?.stop()
+            self.engine = nil
+            self.setupEngine()
+            self.recovAdd("B nuovo-motore: " + (self.engineError.isEmpty ? "OK" : self.engineError))
             if self.audioHealthy() {
                 self.fixTries = 0
                 return
@@ -736,50 +725,30 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func setupEngine() {
         // motore nuovo = nessun rubinetto attaccato (quello vecchio muore col motore)
         tapOn = false
-        engineError = ""
         let e = AVAudioEngine()
-
-        // 1) nodo di riproduzione con silenzio: tiene APERTA l'unita' audio anche in background.
-        //    iOS concede l'uscita ma non un nuovo avvio dell'ingresso: cosi' l'ingresso
-        //    si innesta dentro un'unita' gia' in funzione.
-        let pl = AVAudioPlayerNode()
-        e.attach(pl)
-        guard let outFmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1) else {
-            engineError = "formato uscita"; return
+        let input = e.inputNode
+        var fmt = input.inputFormat(forBus: 0)
+        if fmt.sampleRate <= 0 || fmt.channelCount <= 0 {
+            // tipico dopo una chiamata: la sessione non e' ancora tornata, riprova
+            for _ in 0..<6 {
+                try? AVAudioSession.sharedInstance().setActive(true)
+                Thread.sleep(forTimeInterval: 0.3)
+                fmt = input.inputFormat(forBus: 0)
+                if fmt.sampleRate > 0 && fmt.channelCount > 0 { break }
+            }
         }
-        e.connect(pl, to: e.mainMixerNode, format: outFmt)
-        e.mainMixerNode.outputVolume = 0.001
-        guard let silenzio = AVAudioPCMBuffer(pcmFormat: outFmt, frameCapacity: 4410) else {
-            engineError = "buffer silenzio"; return
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+            engineError = "formato input vuoto"
+            return
         }
-        silenzio.frameLength = 4410
-        if let ch = silenzio.floatChannelData?[0] { for i in 0..<4410 { ch[i] = 0 } }
         e.prepare()
         do { try e.start() } catch {
             engineError = "start: " + error.localizedDescription
             return
         }
-        pl.scheduleBuffer(silenzio, at: nil, options: .loops, completionHandler: nil)
-        pl.play()
-        silentNode = pl
+        engineError = ""
         engine = e
-
-        // 2) unita' aperta: leggo il formato dell'ingresso, che spesso compare solo adesso
-        var fmt = e.inputNode.inputFormat(forBus: 0)
-        var giri = 0
-        while (fmt.sampleRate <= 0 || fmt.channelCount <= 0) && giri < 12 {
-            try? AVAudioSession.sharedInstance().setActive(true)
-            Thread.sleep(forTimeInterval: 0.25)
-            fmt = e.inputNode.inputFormat(forBus: 0)
-            giri += 1
-        }
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
-            engineError = "formato input vuoto (unita aperta, giri \(giri))"
-            return
-        }
-        // 3) innesto il microfono dentro l'unita' gia' in funzione, senza fermarla
         installRingTap(e, fmt: fmt)
-        engineError = tapOn ? "" : "tap non installato"
     }
 
     private func installRingTap(_ e: AVAudioEngine, fmt: AVAudioFormat) {
@@ -1020,19 +989,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func peakDb(_ wav: Data) -> Double {
         guard wav.count > 44 else { return -99 }
         var maxv: Int32 = 0
-        var inizio = 44
-        let b0 = [UInt8](wav)
-        if b0.count > 12 {
-            var i = 12
-            while i + 8 < b0.count {
-                let nome = String(bytes: b0[i..<(i + 4)], encoding: .ascii) ?? ""
-                let dim = Int(b0[i+4]) | (Int(b0[i+5]) << 8) | (Int(b0[i+6]) << 16) | (Int(b0[i+7]) << 24)
-                if nome == "data" { inizio = i + 8; break }
-                if dim <= 0 { break }
-                i += 8 + dim + (dim % 2)
-            }
-        }
-        let bytes = [UInt8](b0.dropFirst(inizio))
+        let bytes = [UInt8](wav.dropFirst(44))
         var i = 0
         while i + 1 < bytes.count {
             let v = Int32(Int16(bitPattern: UInt16(bytes[i]) | (UInt16(bytes[i + 1]) << 8)))
