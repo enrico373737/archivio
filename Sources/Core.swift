@@ -314,6 +314,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         attemptRecovery("ptt " + why)
     }
 
+    func pttNote(_ s: String) {
+        recovAdd("PTT " + s)
+    }
+
     private func attemptRecovery(_ why: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -1157,7 +1161,8 @@ final class PTT: NSObject, PTChannelManagerDelegate, PTChannelRestorationDelegat
         avviato = true
         PTChannelManager.channelManager(delegate: self, restorationDelegate: self) { [weak self] m, _ in
             guard let self = self else { return }
-            guard let m = m else { self.avviato = false; return }
+            guard let m = m else { self.avviato = false; Core.shared.pttNote("manager nil"); return }
+            Core.shared.pttNote("manager ok")
             self.manager = m
             m.requestJoinChannel(channelUUID: self.canale, descriptor: self.desc)
         }
@@ -1168,6 +1173,9 @@ final class PTT: NSObject, PTChannelManagerDelegate, PTChannelRestorationDelegat
     }
 
     func channelManager(_ channelManager: PTChannelManager, didJoinChannel channelUUID: UUID, reason: PTChannelJoinReason) {
+        Core.shared.pttNote("joined r=\(reason.rawValue)")
+        channelManager.setAccessoryButtonEventsEnabled(true, channelUUID: channelUUID, completionHandler: nil)
+        Core.shared.audioKick("joined")
         inTrasmissione()
     }
 
@@ -1179,6 +1187,7 @@ final class PTT: NSObject, PTChannelManagerDelegate, PTChannelRestorationDelegat
     }
 
     func channelManager(_ channelManager: PTChannelManager, failedToJoinChannel channelUUID: UUID, error: Error) {
+        Core.shared.pttNote("join fallita: \(error.localizedDescription)")
         avviato = false
     }
 
@@ -1186,10 +1195,12 @@ final class PTT: NSObject, PTChannelManagerDelegate, PTChannelRestorationDelegat
     }
 
     func channelManager(_ channelManager: PTChannelManager, didActivate audioSession: AVAudioSession) {
+        Core.shared.pttNote("sessione attiva")
         Core.shared.audioKick("attivo")
     }
 
     func channelManager(_ channelManager: PTChannelManager, didDeactivate audioSession: AVAudioSession) {
+        Core.shared.pttNote("sessione via")
         Core.shared.audioKick("disattivato")
     }
 
@@ -1201,6 +1212,7 @@ final class PTT: NSObject, PTChannelManagerDelegate, PTChannelRestorationDelegat
     }
 
     func channelManager(_ channelManager: PTChannelManager, failedToBeginTransmittingInChannel channelUUID: UUID, error: Error) {
+        Core.shared.pttNote("tx no: \(error.localizedDescription)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.inTrasmissione() }
     }
 
