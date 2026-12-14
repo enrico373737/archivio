@@ -966,7 +966,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func selftest() -> String {
         var righe: [String] = []
         for k in 1...4 {
-            try? sess.setActive(false, options: .notifyOthersOnDeactivation)
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             Thread.sleep(forTimeInterval: 1.5)
             recovLog.removeAll()
             attemptRecovery("autotest\(k)")
@@ -976,7 +976,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             do {
                 let d = try record(seconds: 2)
                 let sec = Date().timeIntervalSince(t0)
-                esito = String(format: "ok %.1fs %@ %.0fdB", sec, String(d.count / 1024) + "KB", peakDb(d))
+                esito = String(format: "ok %.1fs %dKB %.0fdB", sec, d.count / 1024, peakDb(d))
             } catch {
                 esito = "FAIL " + error.localizedDescription
             }
