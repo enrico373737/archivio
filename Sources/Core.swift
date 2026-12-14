@@ -346,33 +346,50 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 self.fixTries = 0
                 return
             }
-            // via C: spegni e riaccendi la sessione per intero, poi motore nuovo
-            try? s.setActive(false, options: [])
-            Thread.sleep(forTimeInterval: 0.4)
-            try? s.setCategory(.playAndRecord, mode: .default,
-                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-            var e1: Error?
-            do { try s.setActive(true) } catch { e1 = error }
-            self.recovAdd("C riattivazione: " + (e1?.localizedDescription ?? "ok"))
-            self.startSilent()
-            self.engine = nil
-            self.setupEngine()
-            self.recovAdd("C nuovo-motore: " + (self.engineError.isEmpty ? "OK" : self.engineError))
-            if self.audioHealthy() {
-                self.fixTries = 0
-                return
+            // via C: spegni e riaccendi la sessione per intero, poi motore nuovo.
+            // Si salta se un'altra app sta suonando: la riattivazione fallirebbe e
+            // potrebbe lasciarci senza sessione.
+            if s.isOtherAudioPlaying {
+                self.recovAdd("C saltata: altro audio in corso")
+            } else {
+                try? s.setActive(false, options: [])
+                Thread.sleep(forTimeInterval: 0.4)
+                try? s.setCategory(.playAndRecord, mode: .default,
+                                   options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                var e1: Error?
+                do { try s.setActive(true) } catch { e1 = error }
+                self.recovAdd("C riattivazione: " + (e1?.localizedDescription ?? "ok"))
+                self.startSilent()
+                self.engine = nil
+                self.setupEngine()
+                self.recovAdd("C nuovo-motore: " + (self.engineError.isEmpty ? "OK" : self.engineError))
+                if self.audioHealthy() {
+                    self.fixTries = 0
+                    return
+                }
+            }
+            // ancora niente: riprova fra 20 secondi (fino a 15 giri, circa 5 minuti).
+            // Serve perche' quando un'altra app registra, l'ingresso resta occupato
+            // e torna libero solo quando quella finisce.
+            if self.fixTries < 15 {
+                self.recovAdd("riprovo fra 20s")
+                DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [weak self] in
+                    self?.attemptRecovery("riprova")
+                }
+            } else {
+                self.recovAdd("tentativi esauriti")
             }
         }
     }
 
-    // diario delle riprese: ultime 14 righe, si legge con diag
+    // diario delle riprese: ultime 20 righe, si legge con diag
     private var recovLog: [String] = []
     private let recovSync = NSLock()
     private func recovAdd(_ s: String) {
         let t = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         recovSync.lock()
         recovLog.append("\(t) \(s)")
-        if recovLog.count > 14 { recovLog.removeFirst(recovLog.count - 14) }
+        if recovLog.count > 20 { recovLog.removeFirst(recovLog.count - 20) }
         recovSync.unlock()
         NSLog("Archivio recov: \(s)")
     }

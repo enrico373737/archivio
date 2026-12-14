@@ -69,3 +69,36 @@ C) PushToTalk (entitlement Apple) = nessuna "chiamata", mic in background -> da 
 - 19:22 scoperto bug mio nell'app Android: l'indirizzo del server restava in cache 6 ore e non si rinnovava dopo un cambio tunnel. Corretto (in caso di errore la cache si azzera), compilato e verificato: l'app si e' ricollegata da sola al nuovo indirizzo, mic 5 s -> 4.99 s reale.
 - 19:16 /dev/kvm aveva perso i permessi dopo il riavvio: rimesso 666 (da rifare a ogni riavvio), emulatore riavviato.
 - iPhone: entrambi fermi (console vuota), si ricollegano da soli quando vengono usati.
+
+## 21:31 — controllo diurno
+tunnel OK (restricted-summary-cylinder-parent), server OK, entrambi i telefoni pollano (8103 e 3914 attivi).
+diag: 3914 build 70, 8103 build 69, entrambi rispondono. mic\t10 su 3914: errore "motore audio non parte (motore: formato input vuoto; registratore: no)" — motore in stallo noto, niente misure dB.
+build 70 pubblicata e assegnata (groups ok, review APPROVED). PC: ottimizzazione avvio in corso (bash_76 in attesa UAC).
+14/12 00:04 — build 73: test notifica con suono = mic sempre attivo 3+ min (fino a -10 dB), no crash, diag keepalive=si microfono=si
+
+## 00:22 — ricerca web conferma strategia (salvata)
+- Fonti: arturberkovics.com/blog/ios-background-audio-recording-avaudioengine, blog.risingstack.com/reliable-background-recording-on-ios-watchos, developer.apple.com/documentation/avfaudio/handling-audio-interruptions, github.com/livekit/client-sdk-swift/issues/886, SO 12874351, github.com/getdictus/dictus-ios/issues/73.
+- Errore 2003329396 = 'what' (0x77686174), CoreAudio AUIOClient_StartIO: unità I/O non riparte dopo interruzione; l'engine va trattato come MONOUSO: su .ended creare engine NUOVO senza toccare la sessione (= nostra via B, build 74).
+- setActive(false)+setActive(true) in background può fallire con '!rec' (CannotStartRecording) → via C solo come ultima spiaggia (già in build 74).
+- .mixWithOthers evita interruzioni da riproduzione ma non da registrazione (chiamate/WhatsApp): confermato dai test.
+- Recupero garantito senza CallKit non esiste su tutte le versioni, ma esistono app reali che lo fanno (RisingStack meeting recorder).
+- Watchdog sui buffer necessario (l'evento .ended a volte non arriva) → già presente.
+
+## 00:22 — piano test build 74
+1. bash_152 attende 74 VALID su ASC poi assegna (auto).
+2. TestFlight aggiorna il telefono da solo (in carica+WiFi) — verifico build via diag.
+3. Al vocale WhatsApp di Enrico (unico input umano richiesto) leggo diag → recov=[...] e identifico la strategia vincente.
+4. Se B funziona: build 75 definitiva con solo via B + retry 0.5/1/2 s; se nessuna: valutare PTT entitlement o accettare limite.
+## 00:31 — controllo reminder (silenzioso): server+tunnel OK, 3914 poll 20s, build 73, motore morto ('what' 2003329396) dopo vocale 00:04, mic err. Nota: error text ora 'start: ...; registratore: no'. Attendo 74 (bash_152/bash_155). Recov log non ancora presente (73 non ha strumentazione).
+
+## 06:58 — mattino (dopo ore morte per provider senza crediti)
+- 00:38-06:49 il provider AI era senza crediti: reminder 03:30/06:30 non eseguiti, nessun monitoraggio.
+- TUNNEL caduto ~02:13 (ultimo poll del telefono). Riavviato 06:56: nuovo indirizzo https://reduced-decorative-poker-roommates.trycloudflare.com, health OK, url.txt aggiornato su GitHub (sha 5b35d256..., PUT 200). CDN raw era ancora in cache vecchia a 06:56.
+- BUILD 74 MAI arrivata su ASC: run GitHub 117 (commit 642ac57) FALLITA per errore compilazione Core.swift:356 "constant 'e1' used before being initialized" (let invece di var). Fix: var e1 + bump 75 (commit 70a2757). Pipeline monitor attiva (bash_11): attende success GH → ASC VALID → assign.py 75.
+- Telefoni: 3914 non bussa dalle 02:13 (tunnel morto); 8103 non visto. Il telefono riconnette appena legge il nuovo url (cache app 6h ma Net.java azzera base su errore) o viene usato.
+
+## 09:31 — BUILD 75 INSTALLATA: il diario funziona
+- diag 09:30 (build=75): recov=[08:56:46 evento n=1 cat=playAndRecord attiva=altroAudio | 08:56:46 keepalive riavviato | 08:56:48 B nuovo-motore: formato input vuoto | 08:56:49 C riattivazione: Session activation failed | 08:56:51 C nuovo-motore: formato input vuoto]
+- Conferma: durante il vocale WhatsApp l'ingresso e' occupato -> nuovo motore da "formato input vuoto"; setActive fallisce ("Session activation failed") perche' altro audio attivo. Poi, quando WhatsApp rilascia, torna.
+- mic\t5 alle 09:31: 5,00 s reali, -8,4 dB, 62 KB. Microfono sano ora.
+- CONCLUSIONE: serve ritentativo periodico dopo l'interruzione (ogni 20 s per alcuni minuti), non un solo colpo. -> build 76.
