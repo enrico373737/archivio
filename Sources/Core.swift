@@ -398,9 +398,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try? s.setActive(true)
             }
             if self.silent?.isPlaying != true { self.startSilent() }
-            if self.fixTries < 15 {
-                self.recovAdd("riprovo fra 20s")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            if self.fixTries < 40 {
+                // raffica subito (iOS concede pochi secondi dopo l'interruzione), poi piu' lenta
+                let ritardi: [Double] = [0.5, 1, 1, 2, 2, 4, 5, 10, 20]
+                let idx = min(self.fixTries - 1, ritardi.count - 1)
+                let attesa = ritardi[idx]
+                self.recovAdd("riprovo fra \(attesa)s")
+                DispatchQueue.main.asyncAfter(deadline: .now() + attesa) { [weak self] in
                     self?.attemptRecovery("riprova")
                 }
             } else {
@@ -979,6 +983,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         if !PiPManager.shared.lastError.isEmpty { out += " piperrore=" + PiPManager.shared.lastError }
         if !engineError.isEmpty { out += " motore=" + engineError }
         out += " ingresso=" + (sess.isInputAvailable ? "si" : "no")
+        ringLock.lock(); let rc = ring.count; ringLock.unlock()
+        out += " buffer=" + String(Int(Double(rc) / (ringRate > 0 ? ringRate : 44100))) + "s"
         if !recovLog.isEmpty { out += " recov=[" + recovDump() + "]" }
         out += " build=" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")
         return out
