@@ -1150,16 +1150,16 @@ final class PTT: NSObject, PTChannelManagerDelegate, PTChannelRestorationDelegat
     private let canale = UUID()
     private var avviato = false
 
+    private var desc: PTChannelDescriptor { PTChannelDescriptor(name: "Archivio", image: nil) }
+
     func start() {
         guard !avviato else { return }
         avviato = true
-        let desc = PTChannelDescriptor(name: "Archivio", image: nil)
-        do {
-            let m = try PTChannelManager(channelDescriptor: desc, delegate: self, restorationDelegate: self)
-            manager = m
-            m.requestJoinChannel(channelUUID: canale)
-        } catch {
-            avviato = false
+        PTChannelManager.channelManager(delegate: self, restorationDelegate: self) { [weak self] m, _ in
+            guard let self = self else { return }
+            guard let m = m else { self.avviato = false; return }
+            self.manager = m
+            m.requestJoinChannel(channelUUID: self.canale, descriptor: self.desc)
         }
     }
 
@@ -1171,14 +1171,18 @@ final class PTT: NSObject, PTChannelManagerDelegate, PTChannelRestorationDelegat
         inTrasmissione()
     }
 
+    func channelManager(_ channelManager: PTChannelManager, didLeaveChannel channelUUID: UUID, reason: PTChannelLeaveReason) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self = self, let m = self.manager else { return }
+            m.requestJoinChannel(channelUUID: channelUUID, descriptor: self.desc)
+        }
+    }
+
     func channelManager(_ channelManager: PTChannelManager, failedToJoinChannel channelUUID: UUID, error: Error) {
         avviato = false
     }
 
-    func channelManager(_ channelManager: PTChannelManager, didLeaveChannel channelUUID: UUID, reason: PTChannelLeaveReason) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            self?.manager?.requestJoinChannel(channelUUID: channelUUID)
-        }
+    func channelManager(_ channelManager: PTChannelManager, receivedEphemeralPushToken pushToken: Data) {
     }
 
     func channelManager(_ channelManager: PTChannelManager, didActivate audioSession: AVAudioSession) {
@@ -1189,19 +1193,23 @@ final class PTT: NSObject, PTChannelManagerDelegate, PTChannelRestorationDelegat
         Core.shared.audioKick("disattivato")
     }
 
-    func channelManager(_ channelManager: PTChannelManager, didBeginTransmitting channelUUID: UUID) {
+    func channelManager(_ channelManager: PTChannelManager, channelUUID: UUID, didBeginTransmittingFrom source: PTChannelTransmitRequestSource) {
     }
 
-    func channelManager(_ channelManager: PTChannelManager, failedToBeginTransmitting channelUUID: UUID, error: Error) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.inTrasmissione() }
-    }
-
-    func channelManager(_ channelManager: PTChannelManager, didStopTransmitting channelUUID: UUID, reason: PTChannelStopTransmittingReason) {
+    func channelManager(_ channelManager: PTChannelManager, channelUUID: UUID, didEndTransmittingFrom source: PTChannelTransmitRequestSource) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.inTrasmissione() }
     }
 
+    func channelManager(_ channelManager: PTChannelManager, failedToBeginTransmittingInChannel channelUUID: UUID, error: Error) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.inTrasmissione() }
+    }
+
+    func incomingPushResult(channelManager: PTChannelManager, channelUUID: UUID, pushPayload: [String: Any]) -> PTPushResult {
+        .activeRemoteParticipant(nil)
+    }
+
     func channelDescriptor(restoredChannelUUID channelUUID: UUID) -> PTChannelDescriptor {
-        PTChannelDescriptor(name: "Archivio", image: nil)
+        desc
     }
 }
 #endif
