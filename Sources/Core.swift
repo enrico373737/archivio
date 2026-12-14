@@ -307,7 +307,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     // tentativo di ripresa del microfono: mai su thread principale, mai crash.
     // Prova piu' strategie in ordine e scrive tutto nel diario (recov) che si legge con diag
     private func attemptRecovery(_ why: String) {
-        DispatchQueue.global().async { [weak self] in
+        DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             guard !self.fixing else { return }
             self.fixing = true
@@ -400,7 +400,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             if self.silent?.isPlaying != true { self.startSilent() }
             if self.fixTries < 15 {
                 self.recovAdd("riprovo fra 20s")
-                DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
                     self?.attemptRecovery("riprova")
                 }
             } else {
