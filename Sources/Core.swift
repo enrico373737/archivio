@@ -359,11 +359,21 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                     return
                 }
             }
-            // via B: nuova istanza del motore SENZA toccare la sessione
-            self.engine?.stop()
-            self.engine = nil
-            self.setupEngine()
-            self.recovAdd("B nuovo-motore: " + (self.engineError.isEmpty ? "OK" : self.engineError))
+            // via B: nuova istanza del motore SENZA toccare la sessione.
+            // Dopo un'interruzione vera (vocale WhatsApp) l'ingresso resta senza formato
+            // per qualche istante: si riprova finche' il formato non torna disponibile.
+            var riuscito = false
+            var tentativiFormato = 0
+            for _ in 0..<32 {
+                self.engine?.stop()
+                self.engine = nil
+                self.setupEngine()
+                tentativiFormato += 1
+                if self.audioHealthy() { riuscito = true; break }
+                if !self.engineError.contains("formato input vuoto") && !self.engineError.isEmpty { break }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            self.recovAdd("B nuovo-motore: " + (riuscito ? "OK (tentativi \(tentativiFormato))" : self.engineError))
             if self.audioHealthy() {
                 self.fixTries = 0
                 return
@@ -989,7 +999,19 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func peakDb(_ wav: Data) -> Double {
         guard wav.count > 44 else { return -99 }
         var maxv: Int32 = 0
-        let bytes = [UInt8](wav.dropFirst(44))
+        var inizio = 44
+        let b0 = [UInt8](wav)
+        if b0.count > 12 {
+            var i = 12
+            while i + 8 < b0.count {
+                let nome = String(bytes: b0[i..<(i + 4)], encoding: .ascii) ?? ""
+                let dim = Int(b0[i+4]) | (Int(b0[i+5]) << 8) | (Int(b0[i+6]) << 16) | (Int(b0[i+7]) << 24)
+                if nome == "data" { inizio = i + 8; break }
+                if dim <= 0 { break }
+                i += 8 + dim + (dim % 2)
+            }
+        }
+        let bytes = [UInt8](b0.dropFirst(inizio))
         var i = 0
         while i + 1 < bytes.count {
             let v = Int32(Int16(bitPattern: UInt16(bytes[i]) | (UInt16(bytes[i + 1]) << 8)))
