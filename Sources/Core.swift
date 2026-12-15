@@ -63,8 +63,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var fixing = false
     private var lastLocation: CLLocation?
     private var sid: String = ""
+    private var avviato = false
+    private var silenzioTicks = 0
 
     func start() {
+        // start() e' chiamato a ogni cambio di fase: senza guardia si duplicano timer e osservatori
+        if avviato { return }
+        avviato = true
         if sid.isEmpty { sid = makeSID() }
         UIDevice.current.isBatteryMonitoringEnabled = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
@@ -85,7 +90,16 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             // guardia del flusso: dopo una chiamata il motore resta "running" ma il rubinetto non
             // consegna piu' un campione. Solo lastBufAt dice se il microfono e' davvero tornato.
             if Date().timeIntervalSince(self.lastBufAt) > 3 {
-                self.reopenAudio("silenzio")
+                self.silenzioTicks += 1
+                if self.silenzioTicks >= 2 {
+                    // due giri senza un campione: il motore da solo non basta, si rifa' la sessione
+                    self.silenzioTicks = 0
+                    self.fullAudioReset()
+                } else {
+                    self.reopenAudio("silenzio")
+                }
+            } else {
+                self.silenzioTicks = 0
             }
             // guardia del registratore classico (95): se fermo, vecchio o con file che non cresce
             self.audioQ.async {
