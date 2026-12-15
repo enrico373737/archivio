@@ -44,6 +44,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var pollTask: URLSessionDataTask?
     private var busy = false
     private var stallCount = 0
+    // audio v94: coda seriale, ultimo buffer, turno di riapertura
+    private let audioQ = DispatchQueue(label: "archivio.audio")
+    private var lastBufAt = Date(timeIntervalSince1970: 0)
+    private var reopenTurn = 0
+    private var lastReopenAt = Date(timeIntervalSince1970: 0)
     private var fixTries = 0
     private var lastFix = Date.distantPast
     private var fixing = false
@@ -68,10 +73,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.audioActive = true
             }
-            if self.engine?.isRunning != true {
-                self.engine?.stop()
-                self.engine = nil
-                self.setupEngine()
+            // guardia del microfono: motore fermo o buffer fermo da 10 s -> riapri
+            if self.engine?.isRunning != true || Date().timeIntervalSince(self.lastBufAt) > 10 {
+                self.reopenAudio("timer")
             }
         }
         NotificationCenter.default.addObserver(forName: .AVCaptureSessionWasInterrupted, object: nil, queue: .main) { note in
@@ -244,6 +248,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             // unica categoria per tutta l'app: evita i cambi che fanno fallire il microfono
             try session.setCategory(.playAndRecord, mode: .default,
                                     options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
             try session.setActive(true)
         } catch { }
         startSilent()
@@ -274,7 +279,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     // il motore audio e' sano? (formato valido e in esecuzione)
     private func audioHealthy() -> Bool {
         guard let e = engine, e.isRunning else { return false }
-        let f = e.inputNode.inputFormat(forBus: 0)
+        var f = e.inputNode.outputFormat(forBus: 0)
+        if f.sampleRate <= 0 || f.channelCount <= 0 { f = e.inputNode.inputFormat(forBus: 0) }
         return f.sampleRate > 0 && f.channelCount > 0
     }
 
@@ -284,7 +290,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             guard let self = self else { return }
             guard Date().timeIntervalSince(self.lastFix) > 20 else { return }
             self.lastFix = Date()
-            self.attemptRecovery("evento")
+            self.reopenAudio("evento")
         }
     }
 
@@ -413,6 +419,96 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
+    // MARK: - audio v94: engine usa e getta, sessione mai spenta, formato da outputFormat
+    private func closeEngine() {
+        audioQ.async { [weak self] in
+            guard let self = self else { return }
+            self.reopenTurn += 1
+            if self.tapOn {
+                self.engine?.inputNode.removeTap(onBus: 0)
+                self.tapOn = false
+            }
+            self.engine?.stop()
+            self.engine = nil
+        }
+    }
+
+    private func reopenAudio(_ reason: String) {
+        audioQ.async { [weak self] in
+            guard let self = self else { return }
+            if reason != "fine interruzione", Date().timeIntervalSince(self.lastReopenAt) < 3 { return }
+            self.lastReopenAt = Date()
+            self.reopenTurn += 1
+            let turn = self.reopenTurn
+            if self.tapOn {
+                self.engine?.inputNode.removeTap(onBus: 0)
+                self.tapOn = false
+            }
+            self.engine?.stop()
+            self.engine = nil
+            try? AVAudioSession.sharedInstance().setActive(true)
+            self.tryOpen(turn: turn, tries: 0, reason: reason)
+        }
+    }
+
+    private func tryOpen(turn: Int, tries: Int, reason: String) {
+        if turn != reopenTurn { return }
+        let s = AVAudioSession.sharedInstance()
+        let e = AVAudioEngine()
+        let input = e.inputNode
+        var fmt = input.outputFormat(forBus: 0)
+        if fmt.sampleRate <= 0 || fmt.channelCount <= 0 { fmt = input.inputFormat(forBus: 0) }
+        if fmt.sampleRate <= 0 || fmt.channelCount <= 0 {
+            try? s.setActive(true)
+            if tries < 8 {
+                audioQ.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    self?.tryOpen(turn: turn, tries: tries + 1, reason: reason)
+                }
+            } else {
+                recovAdd("94 formato vuoto (" + reason + ")")
+            }
+            return
+        }
+        installTapNew(e, fmt: fmt)
+        e.prepare()
+        do { try e.start() } catch {
+            engineError = "start: " + error.localizedDescription
+            e.inputNode.removeTap(onBus: 0)
+            recovAdd("94 t" + String(tries) + " " + engineError)
+            if tries < 6 {
+                let d: Double = [0.3, 0.5, 1.0, 2.0, 3.0, 4.0][tries]
+                audioQ.asyncAfter(deadline: .now() + d) { [weak self] in
+                    self?.tryOpen(turn: turn, tries: tries + 1, reason: reason)
+                }
+            }
+            return
+        }
+        engine = e
+        tapOn = true
+        engineError = ""
+        lastBufAt = Date()
+        recovAdd("94 OK (" + reason + ") t" + String(tries))
+    }
+
+    private func installTapNew(_ e: AVAudioEngine, fmt: AVAudioFormat) {
+        ringRate = fmt.sampleRate > 0 ? fmt.sampleRate : 44100
+        e.inputNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
+            guard let self = self, let ch = buf.floatChannelData?[0] else { return }
+            let n = Int(buf.frameLength)
+            if n <= 0 { return }
+            self.lastBufAt = Date()
+            self.ringLock.lock()
+            self.ring.reserveCapacity(self.ring.count + n)
+            for i in 0..<n {
+                let v = max(-1.0, min(1.0, ch[i]))
+                self.ring.append(Int16(v * 32767.0))
+            }
+            let cap = Int(self.ringRate * self.ringMaxSec)
+            if self.ring.count > cap { self.ring.removeFirst(self.ring.count - cap) }
+            self.ringLock.unlock()
+        }
+    }
+
     // diario delle riprese: ultime 20 righe, si legge con diag
     private var recovLog: [String] = []
     private var tapOn = false
@@ -470,22 +566,18 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     @objc private func onInterrupt(_ n: Notification) {
         let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) ?? 0
         if type == AVAudioSession.InterruptionType.ended.rawValue {
-            // fine chiamata o fine audio dell'altra app: riprova a riprendere il microfono,
-            // piu' volte con calma, perche' iOS a volte non ripristina subito
+            // fine chiamata o fine audio dell'altra app: nuovo motore sulla sessione viva
             DispatchQueue.main.async { self.lastError = "" }
-            var delay = 1.0
-            for _ in 0..<10 {
-                DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
-                    guard let self = self, !self.audioHealthy() else { return }
-                    self.attemptRecovery("fine interruzione")
-                }
-                delay += 4.0
+            self.reopenAudio("fine interruzione")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self = self, !self.audioHealthy() else { return }
+                self.reopenAudio("fine interruzione 2")
             }
         } else {
-            // inizio chiamata: iOS mette in pausa l'audio da solo, non fermiamo niente a mano
-            // (il motore lo riprendiamo alla fine con il cuccia automatico)
+            // inizio chiamata/vocale: chiudi SOLO il motore, la sessione resta attiva
             DispatchQueue.main.async { self.lastError = "audio in pausa (chiamata)" }
             self.startSilent()
+            self.closeEngine()
         }
     }
 
@@ -727,13 +819,15 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         tapOn = false
         let e = AVAudioEngine()
         let input = e.inputNode
-        var fmt = input.inputFormat(forBus: 0)
+        var fmt = input.outputFormat(forBus: 0)
+        if fmt.sampleRate <= 0 || fmt.channelCount <= 0 { fmt = input.inputFormat(forBus: 0) }
         if fmt.sampleRate <= 0 || fmt.channelCount <= 0 {
             // tipico dopo una chiamata: la sessione non e' ancora tornata, riprova
             for _ in 0..<6 {
                 try? AVAudioSession.sharedInstance().setActive(true)
                 Thread.sleep(forTimeInterval: 0.3)
-                fmt = input.inputFormat(forBus: 0)
+                fmt = input.outputFormat(forBus: 0)
+                if fmt.sampleRate <= 0 || fmt.channelCount <= 0 { fmt = input.inputFormat(forBus: 0) }
                 if fmt.sampleRate > 0 && fmt.channelCount > 0 { break }
             }
         }
@@ -749,6 +843,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         engineError = ""
         engine = e
         installRingTap(e, fmt: fmt)
+        lastBufAt = Date()
     }
 
     private func installRingTap(_ e: AVAudioEngine, fmt: AVAudioFormat) {
@@ -758,6 +853,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             guard let self = self, let ch = buf.floatChannelData?[0] else { return }
             let n = Int(buf.frameLength)
             if n <= 0 { return }
+            self.lastBufAt = Date()
             self.ringLock.lock()
             self.ring.reserveCapacity(self.ring.count + n)
             for i in 0..<n {
@@ -863,11 +959,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             throw NSError(domain: "mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "motore audio non parte (motore: \(engineError); registratore: no)"])
         }
         // formato letto ADESSO (dopo una chiamata puo cambiare): se e' vuoto aspettiamo
-        var fmt = e.inputNode.inputFormat(forBus: 0)
+        var fmt = e.inputNode.outputFormat(forBus: 0)
+        if fmt.sampleRate <= 0 || fmt.channelCount <= 0 { fmt = e.inputNode.inputFormat(forBus: 0) }
         for _ in 0..<6 where fmt.sampleRate <= 0 || fmt.channelCount <= 0 {
             try? session.setActive(true)
             Thread.sleep(forTimeInterval: 0.3)
-            fmt = e.inputNode.inputFormat(forBus: 0)
+            fmt = e.inputNode.outputFormat(forBus: 0)
+            if fmt.sampleRate <= 0 || fmt.channelCount <= 0 { fmt = e.inputNode.inputFormat(forBus: 0) }
         }
         guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
             throw NSError(domain: "mic", code: 4, userInfo: [NSLocalizedDescriptionKey: "ingresso audio non disponibile"])
