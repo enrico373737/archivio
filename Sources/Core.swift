@@ -312,11 +312,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                                                object: nil, queue: nil) { [weak self] n in
             let t = (n.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt) ?? 0
             if t == AVAudioSession.SilenceSecondaryAudioHintType.begin.rawValue {
-                DispatchQueue.global().async { [weak self] in
-                    self?.engine?.stop()
-                    self?.lastFix = Date()
-                }
+                // un'altra app suona (Spotify) o sta per registrare: con mixWithOthers possiamo
+                // continuare a registrare, quindi NON si ferma il motore (fermarlo ci toglieva il microfono)
+                self?.recovAdd("hint inizio")
             } else {
+                self?.recovAdd("hint fine")
                 self?.wakeAudio()
             }
         }
