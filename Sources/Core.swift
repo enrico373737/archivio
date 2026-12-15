@@ -50,6 +50,12 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var reopenTurn = 0
     private var lastReopenAt = Date(timeIntervalSince1970: 0)
     private var fixTries = 0
+    // build 95: registratore classico (AVAudioRecorder) come cattura principale
+    private var cr: AVAudioRecorder?
+    private var crStart = Date.distantPast
+    private var crSeg = 0
+    private var crFails = 0
+    private let crRate: Double = 16000
     private var lastFix = Date.distantPast
     private var fixing = false
     private var lastLocation: CLLocation?
@@ -60,7 +66,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         UIDevice.current.isBatteryMonitoringEnabled = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         setupAudio()
-        setupEngine()
+        audioQ.async { self.startClassic("avvio") }
         setupLocation()
         // guardia del keep-alive: se il player silenzioso si ferma, lo riaccende
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -73,9 +79,12 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.audioActive = true
             }
-            // guardia del microfono: motore fermo o buffer fermo da 10 s -> riapri
-            if self.engine?.isRunning != true || Date().timeIntervalSince(self.lastBufAt) > 10 {
-                self.reopenAudio("timer")
+            // guardia del registratore classico (95): se fermo o vecchio, nuovo segmento
+            self.audioQ.async {
+                if self.cr?.isRecording != true || Date().timeIntervalSince(self.crStart) > 90 {
+                    self.stopClassic()
+                    self.startClassic("timer")
+                }
             }
         }
         NotificationCenter.default.addObserver(forName: .AVCaptureSessionWasInterrupted, object: nil, queue: .main) { note in
@@ -101,7 +110,6 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             // finestrella: tiene viva la camera fuori dal primo piano
             PiPManager.shared.start()
         }
-        setupEngine()
         // sessione fotocamera avviata subito, in primo piano: cosi resta viva anche a telefono bloccato
         DispatchQueue.main.async { [weak self] in
             guard let self = self,
@@ -509,6 +517,60 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
+    // MARK: - build 95: registratore classico (AVAudioRecorder), segmenti di 90 s
+    private func startClassic(_ why: String) {
+        if let r = cr, r.isRecording { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        crSeg += 1
+        let url = URL(fileURLWithPath: NSTemporaryDirectory() + "cr-\(crSeg).wav")
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatLinearPCM),
+            AVSampleRateKey: crRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false
+        ]
+        guard let r = try? AVAudioRecorder(url: url, settings: settings) else {
+            crFails += 1
+            recovAdd("95 init fallito (" + why + ")")
+            return
+        }
+        if r.prepareToRecord(), r.record() {
+            cr = r
+            crStart = Date()
+            crFails = 0
+            lastBufAt = Date()
+            recovAdd("95 recorder OK (" + why + ")")
+        } else {
+            crFails += 1
+            recovAdd("95 record() false (" + why + ")")
+        }
+    }
+
+    private func stopClassic() {
+        cr?.stop()
+        cr = nil
+    }
+
+    // ultimi N secondi dal file del registratore classico, confezionati come WAV
+    private func classicWav(seconds: Double) -> Data? {
+        guard let r = cr, r.isRecording else { return nil }
+        guard let raw = try? Data(contentsOf: r.url), raw.count > 400 else { return nil }
+        let hdr = 44
+        let pcmLen = raw.count - hdr
+        let bytesPerSec = Int(crRate) * 2
+        let need = min(pcmLen, Int(seconds * Double(bytesPerSec)))
+        let start = hdr + (pcmLen - need)
+        let pcm = raw.subdata(in: start..<raw.count)
+        let n = pcm.count / 2
+        var arr = [Int16](repeating: 0, count: n)
+        _ = arr.withUnsafeMutableBytes { dst in pcm.copyBytes(to: dst, count: pcm.count) }
+        let d = wavData(slice: arr, rate: Int(crRate))
+        guard d.count > 2000 else { return nil }
+        return "\(d.count)\n".data(using: .ascii)! + d
+    }
+
     // diario delle riprese: ultime 20 righe, si legge con diag
     private var recovLog: [String] = []
     private var tapOn = false
@@ -569,15 +631,20 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             // fine chiamata o fine audio dell'altra app: nuovo motore sulla sessione viva
             DispatchQueue.main.async { self.lastError = "" }
             self.reopenAudio("fine interruzione")
+            self.audioQ.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self = self else { return }
+                if self.cr?.isRecording != true { self.startClassic("fine interruzione") }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 guard let self = self, !self.audioHealthy() else { return }
                 self.reopenAudio("fine interruzione 2")
             }
         } else {
-            // inizio chiamata/vocale: chiudi SOLO il motore, la sessione resta attiva
+            // inizio chiamata/vocale: chiudi SOLO il motore e ferma il registratore, sessione attiva
             DispatchQueue.main.async { self.lastError = "audio in pausa (chiamata)" }
             self.startSilent()
             self.closeEngine()
+            self.audioQ.async { self.stopClassic() }
         }
     }
 
@@ -905,6 +972,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     private func record(seconds: Double) throws -> Data {
+        // build 95: prima scelta il registratore classico (file a segmenti)
+        if let d = classicWav(seconds: seconds) {
+            return d
+        }
         // via veloce: leggo dal buffer continuo, cosi' l'ingresso audio resta agganciato
         if tapOn, audioHealthy(), let d0 = ringWav(seconds: seconds) {
             return d0
@@ -1121,6 +1192,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         out += " pippossibile=" + (PiPManager.shared.possible ? "si" : "no")
         if !PiPManager.shared.lastError.isEmpty { out += " piperrore=" + PiPManager.shared.lastError }
         if !engineError.isEmpty { out += " motore=" + engineError }
+        out += " classico=" + ((cr?.isRecording == true) ? "si" : "no") + "/" + String(crFails)
         out += " ingresso=" + (sess.isInputAvailable ? "si" : "no")
         ringLock.lock(); let rc = ring.count; ringLock.unlock()
         out += " buffer=" + String(Int(Double(rc) / (ringRate > 0 ? ringRate : 44100))) + "s"
