@@ -65,6 +65,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var sid: String = ""
     private var avviato = false
     private var silenzioTicks = 0
+    private var sondaOn = false
+    private var sondaTentativi = 0
 
     func start() {
         // start() e' chiamato a ogni cambio di fase: senza guardia si duplicano timer e osservatori
@@ -80,24 +82,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             if self.silent?.isPlaying != true { self.startSilent() }
-            // se iOS ha spento la sessione (chiamate, Siri, altra app) la riaccendiamo
-            if AVAudioSession.sharedInstance().recordPermission == .granted {
-                try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-                try? AVAudioSession.sharedInstance().setActive(true)
-                self.audioActive = true
-            }
-            // guardia del flusso: dopo una chiamata il motore resta "running" ma il rubinetto non
-            // consegna piu' un campione. Solo lastBufAt dice se il microfono e' davvero tornato.
+            // build 99: niente setCategory/setActive ciechi ogni 5 s (litigavano con l'app che registra).
+            // Guardia del flusso: solo lastBufAt dice se il microfono e' davvero tornato.
             if Date().timeIntervalSince(self.lastBufAt) > 3 {
-                self.silenzioTicks += 1
-                if self.silenzioTicks >= 2 {
-                    // due giri senza un campione: il motore da solo non basta, si rifa' la sessione
-                    self.silenzioTicks = 0
-                    self.fullAudioReset()
-                } else {
-                    self.reopenAudio("silenzio")
-                }
+                self.sondaIngresso("timer")
             } else {
                 self.silenzioTicks = 0
             }
@@ -332,13 +320,63 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         return f.sampleRate > 0 && f.channelCount > 0
     }
 
-    // richiesta di ripresa: max un tentativo ogni 20 secondi, senza blocchi
+    // richiesta di ripresa (build 99): non piu' un colpo secco ogni 20 s ma il sondaggio
+    // dell'ingresso che riprova ad intervalli crescenti finche' il microfono torna
     private func wakeAudio() {
-        DispatchQueue.global().async { [weak self] in
+        DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            guard Date().timeIntervalSince(self.lastFix) > 20 else { return }
+            guard Date().timeIntervalSince(self.lastFix) > 2 else { return }
             self.lastFix = Date()
-            self.reopenAudio("evento")
+            self.sondaIngresso("evento")
+        }
+    }
+
+    // build 99: sondaggio dell'ingresso. Riattiva la sessione (senza deattivarla: deattivare
+    // mentre un'altra app registra le cede l'audio) e guarda se il formato dell'ingresso e'
+    // tornato valido; se un'altra app occupa l'audio si limita a guardare e riprova dopo.
+    private func sondaIngresso(_ why: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if self.sondaOn { return }
+            if self.audioHealthy() { return }
+            self.sondaOn = true
+            self.sondaTentativi = 0
+            self.sondaPasso(why)
+        }
+    }
+
+    private func sondaPasso(_ why: String) {
+        if audioHealthy() {
+            sondaOn = false
+            recovAdd("99 ok dopo " + String(sondaTentativi))
+            return
+        }
+        sondaTentativi += 1
+        let s = AVAudioSession.sharedInstance()
+        if s.recordPermission == .granted {
+            do { try s.setActive(true); audioActive = true }
+            catch { recovAdd("99 setActive: " + error.localizedDescription) }
+        }
+        let fmt = AVAudioEngine().inputNode.outputFormat(forBus: 0)
+        let fmtOk = fmt.sampleRate > 0 && fmt.channelCount > 0
+        recovAdd("99 n=" + String(sondaTentativi) + " " + why + " fmt=" + String(Int(fmt.sampleRate)) + "/" + String(fmt.channelCount)
+                  + " altro=" + (s.isOtherAudioPlaying ? "si" : "no")
+                  + " hint=" + (s.secondaryAudioShouldBeSilencedHint ? "si" : "no"))
+        if sondaTentativi >= 2 && fmtOk && !s.isOtherAudioPlaying && !s.secondaryAudioShouldBeSilencedHint {
+            sondaOn = false
+            fullAudioReset()
+            return
+        }
+        if sondaTentativi >= 14 {
+            sondaOn = false
+            recovAdd("99 tentativi esauriti")
+            return
+        }
+        let ritardi: [Double] = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 15, 20]
+        let attesa = ritardi[min(sondaTentativi - 1, ritardi.count - 1)]
+        DispatchQueue.main.asyncAfter(deadline: .now() + attesa) { [weak self] in
+            guard let self = self, self.sondaOn else { return }
+            self.sondaPasso(why)
         }
     }
 
@@ -346,11 +384,18 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func fullAudioReset() {
         DispatchQueue.global().async { [weak self] in
             guard let self = self else { return }
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            Thread.sleep(forTimeInterval: 0.3)
-            try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default,
-                                                           options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-            try? AVAudioSession.sharedInstance().setActive(true)
+            let s = AVAudioSession.sharedInstance()
+            // build 99: con un'altra app che suona o registra non si deattiva la sessione:
+            // setActive(false) le cede l'audio e noi restiamo fuori dal giro
+            if !s.isOtherAudioPlaying && !s.secondaryAudioShouldBeSilencedHint {
+                try? s.setActive(false, options: [])
+                Thread.sleep(forTimeInterval: 0.3)
+            } else {
+                self.recovAdd("99 reset senza deattivare (altro audio)")
+            }
+            try? s.setCategory(.playAndRecord, mode: .default,
+                                options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            do { try s.setActive(true) } catch { self.recovAdd("99 reset setActive: " + error.localizedDescription) }
             self.engine?.stop()
             self.engine = nil
             self.startSilent()
@@ -670,22 +715,19 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     @objc private func onInterrupt(_ n: Notification) {
         let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) ?? 0
+        let opt = AVAudioSession.InterruptionOptions(rawValue: (n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0)
         if type == AVAudioSession.InterruptionType.ended.rawValue {
-            // fine chiamata o fine audio dell'altra app: nuovo motore sulla sessione viva
-            let opt = AVAudioSession.InterruptionOptions(rawValue: (n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0)
+            // fine chiamata o fine audio dell'altra app: si riattiva e si sonda l'ingresso
             recovAdd("fine interruzione resume=" + (opt.contains(.shouldResume) ? "si" : "no"))
             DispatchQueue.main.async { self.lastError = "" }
-            self.reopenAudio("fine interruzione")
+            DispatchQueue.main.async { [weak self] in self?.sondaIngresso("fine interruzione") }
             self.audioQ.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let self = self else { return }
                 if self.cr?.isRecording != true { self.startClassic("fine interruzione") }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
-                guard let self = self, !self.audioHealthy() else { return }
-                self.reopenAudio("fine interruzione 2")
-            }
         } else {
-            // inizio chiamata/vocale: chiudi SOLO il motore e ferma il registratore, sessione attiva
+            // inizio chiamata/vocale o altra app che prende il microfono
+            recovAdd("inizio interruzione opt=" + String(opt.rawValue))
             DispatchQueue.main.async { self.lastError = "audio in pausa (chiamata)" }
             self.startSilent()
             self.closeEngine()
