@@ -56,6 +56,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var crSeg = 0
     private var crFails = 0
     private let crRate: Double = 16000
+    // guardia del file: se il classico dice di registrare ma il file non cresce, il microfono e' perso
+    private var crLastSize = -1
+    private var crSameSize = 0
     private var lastFix = Date.distantPast
     private var fixing = false
     private var lastLocation: CLLocation?
@@ -79,9 +82,19 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.audioActive = true
             }
-            // guardia del registratore classico (95): se fermo o vecchio, nuovo segmento
+            // guardia del flusso: dopo una chiamata il motore resta "running" ma il rubinetto non
+            // consegna piu' un campione. Solo lastBufAt dice se il microfono e' davvero tornato.
+            if Date().timeIntervalSince(self.lastBufAt) > 3 {
+                self.reopenAudio("silenzio")
+            }
+            // guardia del registratore classico (95): se fermo, vecchio o con file che non cresce
             self.audioQ.async {
-                if self.cr?.isRecording != true || Date().timeIntervalSince(self.crStart) > 90 {
+                if self.cr?.isRecording == true {
+                    let attr = try? FileManager.default.attributesOfItem(atPath: self.cr?.url.path ?? "")
+                    let sz = (attr?[.size] as? NSNumber)?.intValue ?? -1
+                    if sz == self.crLastSize { self.crSameSize += 1 } else { self.crSameSize = 0; self.crLastSize = sz }
+                }
+                if self.cr?.isRecording != true || Date().timeIntervalSince(self.crStart) > 90 || self.crSameSize >= 2 {
                     self.stopClassic()
                     self.startClassic("timer")
                 }
@@ -270,6 +283,17 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         // quando un'altra app smette di fare audio/video, iOS lo segnala anche in background:
         // e' il momento giusto per riprendere il microfono. E quando sta PER iniziare,
         // liberiamo subito l'ingresso, cosi' WhatsApp riesce a registrare e la sessione resta viva
+        // iOS 27 ha notifiche di interruzione in piu' (didBecomeInactive, resumptionRecommendation):
+        // qui si registra qualunque notifica AVAudioSession che non conosciamo, per vederla in diag
+        NotificationCenter.default.addObserver(forName: nil, object: nil, queue: nil) { [weak self] n in
+            let s = n.name.rawValue
+            guard s.hasPrefix("AVAudioSession") else { return }
+            if s == AVAudioSession.interruptionNotification.rawValue ||
+               s == AVAudioSession.mediaServicesWereResetNotification.rawValue ||
+               s == AVAudioSession.silenceSecondaryAudioHintNotification.rawValue ||
+               s == AVAudioSession.routeChangeNotification.rawValue { return }
+            self?.recovAdd("altra " + s)
+        }
         NotificationCenter.default.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification,
                                                object: nil, queue: nil) { [weak self] n in
             let t = (n.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt) ?? 0
@@ -284,9 +308,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
-    // il motore audio e' sano? (formato valido e in esecuzione)
+    // il motore audio e' sano? (formato valido, in esecuzione e con buffer in arrivo)
     private func audioHealthy() -> Bool {
         guard let e = engine, e.isRunning else { return false }
+        // post-chiamata il motore puo' restare running senza consegnare nulla: senza buffer e' morto
+        if Date().timeIntervalSince(lastBufAt) > 3 { return false }
         var f = e.inputNode.outputFormat(forBus: 0)
         if f.sampleRate <= 0 || f.channelCount <= 0 { f = e.inputNode.inputFormat(forBus: 0) }
         return f.sampleRate > 0 && f.channelCount > 0
@@ -454,7 +480,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             }
             self.engine?.stop()
             self.engine = nil
-            try? AVAudioSession.sharedInstance().setActive(true)
+            do { try AVAudioSession.sharedInstance().setActive(true) }
+            catch { self.recovAdd("setActive: " + error.localizedDescription) }
             self.tryOpen(turn: turn, tries: 0, reason: reason)
         }
     }
@@ -540,6 +567,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             cr = r
             crStart = Date()
             crFails = 0
+            crLastSize = -1
+            crSameSize = 0
             lastBufAt = Date()
             recovAdd("95 recorder OK (" + why + ")")
         } else {
@@ -629,6 +658,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) ?? 0
         if type == AVAudioSession.InterruptionType.ended.rawValue {
             // fine chiamata o fine audio dell'altra app: nuovo motore sulla sessione viva
+            let opt = AVAudioSession.InterruptionOptions(rawValue: (n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0)
+            recovAdd("fine interruzione resume=" + (opt.contains(.shouldResume) ? "si" : "no"))
             DispatchQueue.main.async { self.lastError = "" }
             self.reopenAudio("fine interruzione")
             self.audioQ.asyncAfter(deadline: .now() + 0.6) { [weak self] in
@@ -1051,6 +1082,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         inNode.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
             guard let self = self, self.recording, let tf = self.tapFile else { return }
+            self.lastBufAt = Date()
             try? tf.write(from: buf)
         }
         recording = true
@@ -1063,6 +1095,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             tapOn = false
         }
         tapFile = nil
+        // rimette il rubinetto continuo: senza, la ring resta ferma e lastBufAt congela
+        if e.isRunning { installRingTap(e, fmt: fmt) }
         var d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
         if d.count < 500 {
             throw NSError(domain: "mic", code: 3, userInfo: [NSLocalizedDescriptionKey: "registrazione vuota"])
