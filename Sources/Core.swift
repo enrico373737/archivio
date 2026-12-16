@@ -357,9 +357,12 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             do { try s.setActive(true); audioActive = true }
             catch { recovAdd("99 setActive: " + error.localizedDescription) }
         }
-        let fmt = AVAudioEngine().inputNode.outputFormat(forBus: 0)
-        let fmtOk = fmt.sampleRate > 0 && fmt.channelCount > 0
-        recovAdd("99 n=" + String(sondaTentativi) + " " + why + " fmt=" + String(Int(fmt.sampleRate)) + "/" + String(fmt.channelCount)
+        // build 102: niente AVAudioEngine nuovo a ogni passo (un secondo motore sul microfono
+        // mentre il nostro e' aperto puo' far chiudere l'app): si guarda il formato della sessione
+        let sr = s.sampleRate
+        let ch = s.inputNumberOfChannels
+        let fmtOk = sr > 0 && ch > 0
+        recovAdd("99 n=" + String(sondaTentativi) + " " + why + " fmt=" + String(Int(sr)) + "/" + String(ch)
                   + " altro=" + (s.isOtherAudioPlaying ? "si" : "no")
                   + " hint=" + (s.secondaryAudioShouldBeSilencedHint ? "si" : "no"))
         if sondaTentativi >= 2 && fmtOk && !s.isOtherAudioPlaying && !s.secondaryAudioShouldBeSilencedHint {
