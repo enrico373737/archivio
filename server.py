@@ -360,7 +360,7 @@ async function storico(){
     });
   } else { q('#stomap').innerHTML=''; }
   const aud=(r.audio||[]).slice().reverse().slice(0,60);
-  q('#stoaud').innerHTML=aud.map(a=>{const d=new Date(a.t*1000);return `<div style="margin:8px 0;padding:6px 0;border-bottom:1px solid #eee"><div style="display:flex;justify-content:space-between;align-items:center"><small>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</small><a href="/media/${a.name}" download><small>scarica</small></a></div><audio controls preload="none" src="/media/${a.name}" style="width:100%"></audio></div>`;}).join('')||'<small>nessuna</small>';
+  q('#stoaud').innerHTML=(aud.length?'<div class="row"><button onclick="audDelAll()">Cancella tutte le registrazioni</button></div>':'')+aud.map(a=>{const d=new Date(a.t*1000);return `<div style="margin:8px 0;padding:6px 0;border-bottom:1px solid #eee"><div style="display:flex;justify-content:space-between;align-items:center"><small>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</small><span><a href="/media/${a.name}" download="${audNomeFile(a)}"><small>scarica</small></a> &nbsp;·&nbsp; <a href="#" onclick="audDel('${a.name}');return false" style="color:#c00"><small>cancella</small></a></span></div><audio controls preload="none" src="/media/${a.name}" style="width:100%"></audio></div>`;}).join('')||'<small>nessuna</small>';
 }
 function audNomeFile(x){const d=new Date(x.t*1000);const p=n=>String(n).padStart(2,'0');const ext=(x.name.split(".").pop()||'m4a');return 'audio_'+d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+'-'+p(d.getMinutes())+'-'+p(d.getSeconds())+'.'+ext;}
 function audGiorni(a,max,sec){
@@ -393,7 +393,7 @@ async function audhList(){
 async function audDel(name){
   if(!confirm('Cancellare questa registrazione?')) return;
   await fetch('/api/audiodel?k='+T+'&name='+enc(name));
-  audhList(); audList();
+  audhList(); audList(); if(document.querySelector('#p-sto')?.classList.contains('on')) storico();
 }
 async function audDelAll(){
   if(!confirm('Cancellare TUTTE le registrazioni di questo telefono?')) return;
@@ -431,6 +431,8 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
+        if ctype.startswith("text/html"):
+            self.send_header("Cache-Control", "no-store")
         if extra:
             for k, v in extra.items():
                 self.send_header(k, v)
