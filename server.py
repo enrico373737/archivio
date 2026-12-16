@@ -182,11 +182,19 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
   <div class="pane" id="p-aud">
     <div class="row">
       <button class="primary" onclick="liveOn()">Ascolto ambientale</button>
+      <select id="liveblk" onchange="liveSet(this.value)" title="durata di ogni blocco">
+        <option value="10" selected>blocchi da 10s</option>
+        <option value="20">blocchi da 20s</option>
+        <option value="30">blocchi da 30s</option>
+        <option value="60">blocchi da 60s</option>
+      </select>
+      <button onclick="liveOff()">Ferma</button>
+    </div>
+    <div class="row">
       <button onclick="recN(30)">Registra 30s</button>
       <button onclick="recN(60)">60s</button>
       <button onclick="recN(120)">2 min</button>
       <button onclick="recN(300)">5 min</button>
-      <button onclick="liveOff()">Ferma</button>
     </div>
     <div id="reclist" style="max-height:300px;overflow:auto"></div>
     <div class="row"><button onclick="mic(30)">30s</button><button onclick="mic(45)">45s</button><button onclick="mic(60)">60s</button><button onclick="mic(90)">90s</button></div>
@@ -289,6 +297,8 @@ async function photos(){const r=await cmd('photos');
 function big(id){q('#camimg').src='/api/photo?k='+T+'&sid='+enc(SID)+'&id='+id+'&s=1600';q('#camimg').style.display='block';tab('cam');}
 let liveT=null, liveBusy=false;
 let liveFirst=true;
+let liveSec=10;
+function liveSet(v){liveSec=+(v||10); if(liveT){liveOff();liveOn();}}
 const BUILDMIN=30;
 function devBuildTxt(){const o=q('#dev').selectedOptions[0];return o?+(o.dataset.build||0):0;}
 async function recN(n){
@@ -299,12 +309,12 @@ async function recN(n){
   q('#livestat').innerHTML='<small>'+(r.text||r.err||'')+'</small>';
   setTimeout(audList, (n+8)*1000);
 }
-async function liveOn(){q('#livestat').innerHTML='<small>in ascolto… primo assaggio di 5 secondi</small>';if(liveT)return;liveFirst=true;tickLive();liveT=setInterval(tickLive,1000);}
+async function liveOn(){q('#livestat').innerHTML='<small>in ascolto… blocchi da '+liveSec+' secondi</small>';if(liveT)return;liveFirst=true;tickLive();liveT=setInterval(tickLive,1000);}
 async function tickLive(){
   if(liveBusy)return;
-  const SEC=liveFirst?5:20;
+  const SEC=liveSec;
   liveBusy=true;
-  try{const r=await cmd('mic\t'+SEC); if(r.url){q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · blocco '+(liveFirst?'5':'20')+'s · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
+  try{const r=await cmd('mic\t'+SEC); if(r.url){q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · blocchi da '+SEC+'s · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
   liveFirst=false;
   liveBusy=false;
 }
