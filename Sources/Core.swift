@@ -73,6 +73,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var sondaTentativi = 0
     private var resetInCorso = false
     private var ultimoResetDuro = Date.distantPast
+    private var ultimoSoloTry = Date.distantPast
 
     func start() {
         // start() e' chiamato a ogni cambio di fase: senza guardia si duplicano timer e osservatori
@@ -88,6 +89,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             if self.silent?.isPlaying != true { self.startSilent() }
+            // build 106: se il microfono e' spento ma la sessione e' tornata playAndRecord
+            // (es. dopo un'interruzione di iOS), si rimette in sola riproduzione: icona via.
+            if self.micOff && AVAudioSession.sharedInstance().category != .playback &&
+               Date().timeIntervalSince(self.ultimoSoloTry) > 10 {
+                self.ultimoSoloTry = Date()
+                self.soloAscolto("guardia")
+            }
             // build 99: niente setCategory/setActive ciechi ogni 5 s (litigavano con l'app che registra).
             // Guardia del flusso: solo lastBufAt dice se il microfono e' davvero tornato.
             if !self.micOff && Date().timeIntervalSince(self.lastBufAt) > 3 {
@@ -735,15 +743,39 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func soloAscolto(_ why: String) {
         stopClassic()
         let s = AVAudioSession.sharedInstance()
-        do {
-            try s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try s.setActive(true)
-            audioActive = true
-            recovAdd("105 solo ascolto (" + why + ")")
-        } catch {
-            recovAdd("105 solo ascolto ko: " + error.localizedDescription)
+        // build 106: in background iOS rifiuta il solo cambio di categoria con
+        // "priorita' insufficiente" (errore '!pri' 561017449). Serve deattivare la sessione,
+        // cambiare categoria, riattivare. Si prova piu' volte perche' iOS a volte rifiuta a vuoto.
+        var okCat = false
+        for tent in 1...4 {
+            do { try s.setActive(false, options: [.notifyOthersOnDeactivation]) }
+            catch {
+                let e = error as NSError
+                recovAdd("106 deattiva ko: " + String(e.code) + " " + e.localizedDescription)
+            }
+            audioActive = false
+            do {
+                try s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                okCat = true
+            } catch {
+                let e = error as NSError
+                recovAdd("106 categoria ko t" + String(tent) + ": " + String(e.code) + " " + e.localizedDescription)
+            }
+            do { try s.setActive(true); audioActive = true }
+            catch {
+                let e = error as NSError
+                recovAdd("106 riattiva ko t" + String(tent) + ": " + String(e.code) + " " + e.localizedDescription)
+            }
+            if okCat {
+                recovAdd("106 solo ascolto (" + why + ") t" + String(tent) + " cat=" + s.category.rawValue)
+                break
+            }
+            usleep(300_000)
         }
         if silent?.isPlaying != true { startSilent() }
+        if s.category == .playback {
+            recovAdd("106 icona: sessione di sola riproduzione")
+        }
     }
 
     private func tornaMicrofono(_ why: String) {
@@ -755,7 +787,16 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             audioActive = true
             recovAdd("105 playAndRecord (" + why + ")")
         } catch {
-            recovAdd("105 playAndRecord ko: " + error.localizedDescription)
+            let e = error as NSError
+            recovAdd("106 playAndRecord ko: " + String(e.code) + " " + e.localizedDescription)
+            // build 106: se il cambio diretto viene rifiutato si prova deattivando e riattivando
+            try? s.setActive(false, options: [.notifyOthersOnDeactivation])
+            try? s.setCategory(.playAndRecord, mode: .default,
+                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            if (try? s.setActive(true)) != nil {
+                audioActive = true
+                recovAdd("106 playAndRecord via deattiva (" + why + ")")
+            }
         }
         startSilent()
         startClassic(why)
