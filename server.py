@@ -184,8 +184,9 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
       <button class="primary" onclick="liveOn()">Ascolto ambientale</button>
       <select id="liveblk" onchange="liveSet(this.value)" title="durata di ogni blocco">
         <option value="10">blocchi da 10s</option>
-        <option value="20" selected>blocchi da 20s</option>
+        <option value="20">blocchi da 20s</option>
         <option value="30">blocchi da 30s</option>
+        <option value="40" selected>blocchi da 40s</option>
         <option value="60">blocchi da 60s</option>
       </select>
       <button onclick="liveOff()">Ferma</button>
@@ -298,7 +299,7 @@ async function photos(){const r=await cmd('photos');
 function big(id){q('#camimg').src='/api/photo?k='+T+'&sid='+enc(SID)+'&id='+id+'&s=1600';q('#camimg').style.display='block';tab('cam');}
 let liveT=null, liveBusy=false, liveNextAt=0;
 let liveFirst=true;
-let liveSec=20;
+let liveSec=40;
 function liveSet(v){liveSec=+(v||10); if(liveT){liveOff();liveOn();}}
 const BUILDMIN=30;
 function devBuildTxt(){const o=q('#dev').selectedOptions[0];return o?+(o.dataset.build||0):0;}
