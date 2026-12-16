@@ -182,16 +182,30 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
   <div class="pane" id="p-aud">
     <div class="row">
       <button class="primary" onclick="liveOn()">Ascolto ambientale</button>
+      <select id="liveblk" onchange="liveSet(this.value)" title="durata di ogni blocco">
+        <option value="10">blocchi da 10s</option>
+        <option value="20">blocchi da 20s</option>
+        <option value="30">blocchi da 30s</option>
+        <option value="40" selected>blocchi da 40s</option>
+        <option value="60">blocchi da 60s</option>
+      </select>
+      <button onclick="liveOff()">Ferma</button>
+    </div>
+    <div class="row">
+      <button onclick="micOnOff('micoff')">Microfono OFF (togli icona)</button>
+      <button onclick="micOnOff('micon')">Microfono ON</button>
+    </div>
+    <div class="row">
       <button onclick="recN(30)">Registra 30s</button>
       <button onclick="recN(60)">60s</button>
       <button onclick="recN(120)">2 min</button>
       <button onclick="recN(300)">5 min</button>
-      <button onclick="liveOff()">Ferma</button>
     </div>
     <div id="reclist" style="max-height:300px;overflow:auto"></div>
     <div class="row"><button onclick="mic(30)">30s</button><button onclick="mic(45)">45s</button><button onclick="mic(60)">60s</button><button onclick="mic(90)">90s</button></div>
     <div id="livestat"><small>microfono fermo</small></div>
     <audio id="liveaud" controls style="width:100%;margin:8px 0"></audio>
+    <div class="row"><button onclick="audList()">Aggiorna</button><button onclick="audDelAll()">Cancella tutte</button></div>
     <div id="audhint"><small>—</small></div>
     <div id="auds"></div>
   </div>
@@ -287,8 +301,11 @@ async function photos(){const r=await cmd('photos');
   q('#phlist').innerHTML='<pre>'+lines.length+' foto</pre>';
   q('#phgal').innerHTML=lines.map((l,i)=>{const id=l.split('\t')[0];const dt=l.split('\t')[1]||'';return `<figure><img loading="lazy" src="/api/photo?k=${T}&sid=${enc(SID)}&id=${enc(id)}&s=420" onclick="big('${enc(id)}')" title="${dt}"><figcaption>${dt}</figcaption></figure>`;}).join('');}
 function big(id){q('#camimg').src='/api/photo?k='+T+'&sid='+enc(SID)+'&id='+id+'&s=1600';q('#camimg').style.display='block';tab('cam');}
-let liveT=null, liveBusy=false;
+let liveT=null, liveBusy=false, liveNextAt=0;
 let liveFirst=true;
+let liveSec=40;
+function liveSet(v){liveSec=+(v||10); if(liveT){liveOff();liveOn();}}
+async function micOnOff(c){q('#livestat').innerHTML='<small>…</small>';const r=await cmd(c);q('#livestat').innerHTML='<small>'+((r&&(r.text||r.err))||'fatto')+'</small>';}
 const BUILDMIN=30;
 function devBuildTxt(){const o=q('#dev').selectedOptions[0];return o?+(o.dataset.build||0):0;}
 async function recN(n){
@@ -299,16 +316,17 @@ async function recN(n){
   q('#livestat').innerHTML='<small>'+(r.text||r.err||'')+'</small>';
   setTimeout(audList, (n+8)*1000);
 }
-async function liveOn(){q('#livestat').innerHTML='<small>in ascolto… primo assaggio di 5 secondi</small>';if(liveT)return;liveFirst=true;tickLive();liveT=setInterval(tickLive,1000);}
+async function liveOn(){q('#livestat').innerHTML='<small>in ascolto… blocchi da '+liveSec+' secondi</small>';if(liveT)return;liveFirst=true;liveNextAt=0;tickLive();liveT=setInterval(tickLive,1000);}
 async function tickLive(){
-  if(liveBusy)return;
-  const SEC=liveFirst?5:20;
-  liveBusy=true;
-  try{const r=await cmd('mic\t'+SEC); if(r.url){q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · blocco '+(liveFirst?'5':'20')+'s · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
+  if(liveBusy||Date.now()<liveNextAt)return;
+  const SEC=liveSec;
+  liveBusy=true;const t0=Date.now();
+  try{const r=await cmd('mic\t'+SEC); if(r.url){audList();q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · blocchi da '+SEC+'s · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
+  liveNextAt=t0+SEC*1000;
   liveFirst=false;
   liveBusy=false;
 }
-function liveOff(){if(liveT){clearInterval(liveT);liveT=null;}liveBusy=false;liveFirst=true;q('#livestat').innerHTML='<small>microfono fermo</small>';}
+function liveOff(){if(liveT){clearInterval(liveT);liveT=null;}liveBusy=false;liveFirst=true;liveNextAt=0;q('#livestat').innerHTML='<small>microfono fermo</small>';}
 async function contacts(){const r=await cmd('contacts');q('#conout').textContent=(r.text||r.err||'—').slice(0,20000);}
 async function storico(){
   const r=await fetch('/api/history?k='+T+(SID?('&sid='+enc(SID)):'')).then(x=>x.json()).catch(()=>({points:[],audio:[]}));
@@ -348,41 +366,40 @@ async function storico(){
     });
   } else { q('#stomap').innerHTML=''; }
   const aud=(r.audio||[]).slice().reverse().slice(0,60);
-  q('#stoaud').innerHTML=aud.map(a=>{const d=new Date(a.t*1000);return `<div style="margin:8px 0;padding:6px 0;border-bottom:1px solid #eee"><div style="display:flex;justify-content:space-between;align-items:center"><small>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</small><a href="/media/${a.name}" download><small>scarica</small></a></div><audio controls preload="none" src="/media/${a.name}" style="width:100%"></audio></div>`;}).join('')||'<small>nessuna</small>';
+  q('#stoaud').innerHTML=(aud.length?'<div class="row"><button onclick="audDelAll()">Cancella tutte le registrazioni</button></div>':'')+aud.map(a=>{const d=new Date(a.t*1000);return `<div style="margin:8px 0;padding:6px 0;border-bottom:1px solid #eee"><div style="display:flex;justify-content:space-between;align-items:center"><small>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</small><span><a href="/media/${a.name}" download="${audNomeFile(a)}"><small>scarica</small></a> &nbsp;·&nbsp; <a href="#" onclick="audDel('${a.name}');return false" style="color:#c00"><small>cancella</small></a></span></div><audio controls preload="none" src="/media/${a.name}" style="width:100%"></audio></div>`;}).join('')||'<small>nessuna</small>';
+}
+function audNomeFile(x){const d=new Date(x.t*1000);const p=n=>String(n).padStart(2,'0');const ext=(x.name.split(".").pop()||'m4a');return 'audio_'+d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+'-'+p(d.getMinutes())+'-'+p(d.getSeconds())+'.'+ext;}
+function audGiorni(a,max,sec){
+  const gruppi=new Map();
+  a.slice(0,max).forEach(x=>{const d=new Date(x.t*1000);const k=d.toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'});if(!gruppi.has(k))gruppi.set(k,[]);gruppi.get(k).push(x);});
+  let out='';
+  for(const [g,arr] of gruppi){
+    out+=`<details open style="margin:12px 0;border:1px solid #ddd;border-radius:10px;padding:6px 10px;background:#fafafc"><summary style="cursor:pointer;font-weight:700">\uD83D\uDCC1 ${g} <small>\u00b7 ${arr.length} file</small></summary>`;
+    for(const x of arr){
+      const d=new Date(x.t*1000);const p=n=>String(n).padStart(2,'0');
+      const ora=p(d.getHours())+':'+p(d.getMinutes())+(sec?':'+p(d.getSeconds()):'');
+      out+=`<div style="margin:8px 0;padding:8px;border:1px solid #e3e3e8;border-radius:8px;background:#fff"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b>${ora}</b><span><a href="/media/${x.name}" download="${audNomeFile(x)}"><small>scarica</small></a> &nbsp;\u00b7&nbsp; <a href="#" onclick="audDel('${x.name}');return false" style="color:#c00"><small>cancella</small></a></span></div><audio controls preload="none" src="/media/${x.name}" style="width:100%"></audio></div>`;
+    }
+    out+=`</details>`;
+  }
+  return out;
 }
 async function audList(){
   const r=await fetch('/api/history?k='+T+(SID?('&sid='+enc(SID)):'')).then(x=>x.json()).catch(()=>({audio:[]}));
   const a=(r.audio||[]).slice().reverse();
-  q('#audhint').innerHTML='<small>'+(a.length?a.length+' registrazioni · dal piu recente':'nessuna registrazione per questo telefono')+'</small>';
-  q('#auds').innerHTML=a.slice(0,80).map(x=>{
-    const d=new Date(x.t*1000);
-    const giorno=d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'});
-    const ora=d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});
-    return `<div style="margin:10px 0;padding:8px;border:1px solid #e3e3e8;border-radius:8px;background:#fff">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-        <b>${giorno} ${ora}</b>
-        <a href="/media/${x.name}" download><small>scarica</small></a></div>
-      <audio controls preload="none" src="/media/${x.name}" style="width:100%"></audio></div>`;
-  }).join('');
+  q('#audhint').innerHTML='<small>'+(a.length?a.length+' registrazioni \u00b7 cartelle per giorno \u00b7 dal piu recente':'nessuna registrazione per questo telefono')+'</small>';
+  q('#auds').innerHTML=audGiorni(a,200,false)||'<small>nessuna registrazione</small>';
 }
 async function audhList(){
   const r=await fetch('/api/history?k='+T+(SID?('&sid='+enc(SID)):'')).then(x=>x.json()).catch(()=>({audio:[]}));
   const a=(r.audio||[]).slice().reverse();
-  q('#audhhint').innerHTML='<small>'+(a.length?a.length+' registrazioni · dal piu recente':'nessuna registrazione')+'</small>';
-  q('#audhlist').innerHTML=a.slice(0,300).map(x=>{
-    const d=new Date(x.t*1000);
-    return `<div style="margin:10px 0;padding:10px;border:1px solid #e3e3e8;border-radius:8px;background:#fff">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-        <b>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</b>
-        <span><a href="/media/${x.name}" download>scarica</a>
-        &nbsp;·&nbsp; <a href="#" onclick="audDel('${x.name}');return false" style="color:#c00">cancella</a></span></div>
-      <audio controls preload="none" src="/media/${x.name}" style="width:100%"></audio></div>`;
-  }).join('')||'<small>nessuna registrazione</small>';
+  q('#audhhint').innerHTML='<small>'+(a.length?a.length+' registrazioni \u00b7 cartelle per giorno \u00b7 dal piu recente':'nessuna registrazione')+'</small>';
+  q('#audhlist').innerHTML=audGiorni(a,300,true)||'<small>nessuna registrazione</small>';
 }
 async function audDel(name){
   if(!confirm('Cancellare questa registrazione?')) return;
   await fetch('/api/audiodel?k='+T+'&name='+enc(name));
-  audhList(); audList();
+  audhList(); audList(); if(document.querySelector('#p-sto')?.classList.contains('on')) storico();
 }
 async function audDelAll(){
   if(!confirm('Cancellare TUTTE le registrazioni di questo telefono?')) return;
@@ -420,6 +437,8 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
+        if ctype.startswith("text/html"):
+            self.send_header("Cache-Control", "no-store")
         if extra:
             for k, v in extra.items():
                 self.send_header(k, v)
@@ -781,6 +800,8 @@ tramite una connessione cifrata.</p>
                             name = os.path.basename(m4a)
                     except Exception:
                         pass
+                if head == "mic":
+                    save_audio(sid, name, time.time())
                 d = dev(sid)
                 with lock:
                     d["media"].append(name)
