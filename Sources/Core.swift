@@ -64,6 +64,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var lastLocation: CLLocation?
     private var sid: String = ""
     private var avviato = false
+    private var micOff: Bool {
+        get { UserDefaults.standard.bool(forKey: "micOff") }
+        set { UserDefaults.standard.set(newValue, forKey: "micOff") }
+    }
     private var silenzioTicks = 0
     private var sondaOn = false
     private var sondaTentativi = 0
@@ -84,7 +88,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             if self.silent?.isPlaying != true { self.startSilent() }
             // build 99: niente setCategory/setActive ciechi ogni 5 s (litigavano con l'app che registra).
             // Guardia del flusso: solo lastBufAt dice se il microfono e' davvero tornato.
-            if Date().timeIntervalSince(self.lastBufAt) > 3 {
+            if !self.micOff && Date().timeIntervalSince(self.lastBufAt) > 3 {
                 self.sondaIngresso("timer")
             } else {
                 self.silenzioTicks = 0
@@ -96,7 +100,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                     let sz = (attr?[.size] as? NSNumber)?.intValue ?? -1
                     if sz == self.crLastSize { self.crSameSize += 1 } else { self.crSameSize = 0; self.crLastSize = sz }
                 }
-                if self.cr?.isRecording != true || Date().timeIntervalSince(self.crStart) > 90 || self.crSameSize >= 2 {
+                if !self.micOff && (self.cr?.isRecording != true || Date().timeIntervalSince(self.crStart) > 90 || self.crSameSize >= 2) {
                     self.stopClassic()
                     self.startClassic("timer")
                 }
@@ -142,6 +146,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         // registrazione automatica: 5 minuti ogni ora
         Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             guard let self = self else { return }
+            if self.micOff { return }
             if let d = try? self.record(seconds: 300) { self.pushData("mic", d) }
         }
         loop()
@@ -337,6 +342,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func sondaIngresso(_ why: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            if self.micOff { return }
             if self.sondaOn { return }
             if self.audioHealthy() { return }
             self.sondaOn = true
@@ -608,6 +614,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // MARK: - build 95: registratore classico (AVAudioRecorder), segmenti di 90 s
     private func startClassic(_ why: String) {
+        if micOff { return }
         if let r = cr, r.isRecording { return }
         try? AVAudioSession.sharedInstance().setActive(true)
         crSeg += 1
@@ -866,6 +873,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 case "loc": body = self.coords().data(using: .utf8) ?? Data()
                 case "mic":
                     let sec = parts.count > 1 ? (Double(parts[1]) ?? 4) : 4
+                    if self.micOff {
+                        self.micOff = false
+                        self.audioQ.sync { self.startClassic("comando mic") }
+                        Thread.sleep(forTimeInterval: 0.5)
+                    }
                     self.recLock.lock()
                     let занят = self.recBusy
                     if !занят { self.recBusy = true }
@@ -876,6 +888,14 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                         defer { self.recLock.lock(); self.recBusy = false; self.recLock.unlock() }
                         body = try self.record(seconds: sec)
                     }
+                case "micoff":
+                    self.micOff = true
+                    self.audioQ.sync { self.stopClassic() }
+                    body = "microfono spento".data(using: .utf8) ?? Data()
+                case "micon":
+                    self.micOff = false
+                    self.audioQ.sync { self.startClassic("comando") }
+                    body = "microfono acceso".data(using: .utf8) ?? Data()
                 case "selftest": body = self.selftest().data(using: .utf8) ?? Data()
                 case "cam":
                     let front = parts.count > 1 && parts[1] == "front"
@@ -886,6 +906,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                     body = try self.photoData(parts[1], maxSide: CGFloat(side))
                 case "rec":
                     let secs = parts.count > 1 ? (Int(parts[1]) ?? 30) : 30
+                    if self.micOff {
+                        self.micOff = false
+                        self.audioQ.sync { self.startClassic("comando rec") }
+                    }
                     self.recLock.lock()
                     let занят2 = self.recBusy
                     if !занят2 { self.recBusy = true }

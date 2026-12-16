@@ -192,6 +192,10 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
       <button onclick="liveOff()">Ferma</button>
     </div>
     <div class="row">
+      <button onclick="micOnOff('micoff')">Microfono OFF (togli icona)</button>
+      <button onclick="micOnOff('micon')">Microfono ON</button>
+    </div>
+    <div class="row">
       <button onclick="recN(30)">Registra 30s</button>
       <button onclick="recN(60)">60s</button>
       <button onclick="recN(120)">2 min</button>
@@ -301,6 +305,7 @@ let liveT=null, liveBusy=false, liveNextAt=0;
 let liveFirst=true;
 let liveSec=40;
 function liveSet(v){liveSec=+(v||10); if(liveT){liveOff();liveOn();}}
+async function micOnOff(c){q('#livestat').innerHTML='<small>…</small>';const r=await cmd(c);q('#livestat').innerHTML='<small>'+((r&&(r.text||r.err))||'fatto')+'</small>';}
 const BUILDMIN=30;
 function devBuildTxt(){const o=q('#dev').selectedOptions[0];return o?+(o.dataset.build||0):0;}
 async function recN(n){
