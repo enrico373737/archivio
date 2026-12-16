@@ -71,6 +71,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var silenzioTicks = 0
     private var sondaOn = false
     private var sondaTentativi = 0
+    private var resetInCorso = false
+    private var ultimoResetDuro = Date.distantPast
 
     func start() {
         // start() e' chiamato a ogni cambio di fase: senza guardia si duplicano timer e osservatori
@@ -300,6 +302,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                s == AVAudioSession.silenceSecondaryAudioHintNotification.rawValue ||
                s == AVAudioSession.routeChangeNotification.rawValue { return }
             self?.recovAdd("altra " + s)
+            // build 104: su iOS 27 la sessione puo' diventare inattiva da sola (didBecomeInactive /
+            // resumptionRecommendation). Anche in quel caso si prova a riprenderla subito.
+            if s.contains("Inactive") || s.contains("Resumption") { self?.wakeAudio() }
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification,
                                                object: nil, queue: nil) { [weak self] n in
@@ -359,9 +364,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         sondaTentativi += 1
         let s = AVAudioSession.sharedInstance()
+        var attivo = false
         if s.recordPermission == .granted {
-            do { try s.setActive(true); audioActive = true }
-            catch { recovAdd("99 setActive: " + error.localizedDescription) }
+            do { try s.setActive(true); audioActive = true; attivo = true }
+            catch {
+                let e = error as NSError
+                recovAdd("104 setActive ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription)
+            }
         }
         // build 102: niente AVAudioEngine nuovo a ogni passo (un secondo motore sul microfono
         // mentre il nostro e' aperto puo' far chiudere l'app): si guarda il formato della sessione
@@ -371,6 +380,16 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         recovAdd("99 n=" + String(sondaTentativi) + " " + why + " fmt=" + String(Int(sr)) + "/" + String(ch)
                   + " altro=" + (s.isOtherAudioPlaying ? "si" : "no")
                   + " hint=" + (s.secondaryAudioShouldBeSilencedHint ? "si" : "no"))
+        // build 104: se setActive fallisce ("Session activation failed") o l'ingresso resta a 0 canali
+        // non si aspetta piu' invano: reset duro della sessione, al massimo uno ogni 30 s
+        if !attivo || !fmtOk {
+            if Date().timeIntervalSince(ultimoResetDuro) > 30 {
+                ultimoResetDuro = Date()
+                sondaOn = false
+                hardResetAudio("sonda n=" + String(sondaTentativi) + " " + why)
+                return
+            }
+        }
         if sondaTentativi >= 2 && fmtOk && !s.isOtherAudioPlaying && !s.secondaryAudioShouldBeSilencedHint {
             sondaOn = false
             fullAudioReset()
@@ -386,6 +405,50 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + attesa) { [weak self] in
             guard let self = self, self.sondaOn else { return }
             self.sondaPasso(why)
+        }
+    }
+
+    // build 104: reset duro della sessione audio. Quando setActive(true) fallisce o l'ingresso
+    // resta a 0 canali, il guasto e' nella sessione (bloccata dall'interruzione precedente):
+    // va spenta davvero (setActive(false)), ricreata la categoria e riattivata, poi motore nuovo.
+    private func hardResetAudio(_ why: String) {
+        if resetInCorso { return }
+        resetInCorso = true
+        DispatchQueue.global().async { [weak self] in
+            guard let self = self else { return }
+            let s = AVAudioSession.sharedInstance()
+            self.recovAdd("104 reset duro: " + why + " flag=" + (self.audioActive ? "attiva" : "spenta"))
+            if self.tapOn {
+                self.engine?.inputNode.removeTap(onBus: 0)
+                self.tapOn = false
+            }
+            self.engine?.stop()
+            self.engine = nil
+            self.audioQ.sync { self.stopClassic() }
+            self.silent?.stop()
+            do { try s.setActive(false, options: .notifyOthersOnDeactivation); self.recovAdd("104 deattivata ok") }
+            catch {
+                let e = error as NSError
+                self.recovAdd("104 deattivazione ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription)
+            }
+            Thread.sleep(forTimeInterval: 0.4)
+            do {
+                try s.setCategory(.playAndRecord, mode: .default,
+                                  options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            } catch {
+                let e = error as NSError
+                self.recovAdd("104 categoria ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription)
+            }
+            do { try s.setActive(true); self.audioActive = true; self.recovAdd("104 riattivata ok") }
+            catch {
+                let e = error as NSError
+                self.recovAdd("104 riattivazione ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription)
+            }
+            self.startSilent()
+            self.setupEngine()
+            self.recovAdd("104 motore: " + (self.engineError.isEmpty ? "OK" : self.engineError))
+            self.audioQ.async { self.startClassic("104 reset") }
+            self.resetInCorso = false
         }
     }
 
