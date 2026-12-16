@@ -200,6 +200,7 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
     <div class="row"><button onclick="mic(30)">30s</button><button onclick="mic(45)">45s</button><button onclick="mic(60)">60s</button><button onclick="mic(90)">90s</button></div>
     <div id="livestat"><small>microfono fermo</small></div>
     <audio id="liveaud" controls style="width:100%;margin:8px 0"></audio>
+    <div class="row"><button onclick="audList()">Aggiorna</button><button onclick="audDelAll()">Cancella tutte</button></div>
     <div id="audhint"><small>—</small></div>
     <div id="auds"></div>
   </div>
@@ -361,34 +362,33 @@ async function storico(){
   const aud=(r.audio||[]).slice().reverse().slice(0,60);
   q('#stoaud').innerHTML=aud.map(a=>{const d=new Date(a.t*1000);return `<div style="margin:8px 0;padding:6px 0;border-bottom:1px solid #eee"><div style="display:flex;justify-content:space-between;align-items:center"><small>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}</small><a href="/media/${a.name}" download><small>scarica</small></a></div><audio controls preload="none" src="/media/${a.name}" style="width:100%"></audio></div>`;}).join('')||'<small>nessuna</small>';
 }
+function audNomeFile(x){const d=new Date(x.t*1000);const p=n=>String(n).padStart(2,'0');const ext=(x.name.split(".").pop()||'m4a');return 'audio_'+d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+'-'+p(d.getMinutes())+'-'+p(d.getSeconds())+'.'+ext;}
+function audGiorni(a,max,sec){
+  const gruppi=new Map();
+  a.slice(0,max).forEach(x=>{const d=new Date(x.t*1000);const k=d.toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'});if(!gruppi.has(k))gruppi.set(k,[]);gruppi.get(k).push(x);});
+  let out='';
+  for(const [g,arr] of gruppi){
+    out+=`<details open style="margin:12px 0;border:1px solid #ddd;border-radius:10px;padding:6px 10px;background:#fafafc"><summary style="cursor:pointer;font-weight:700">\uD83D\uDCC1 ${g} <small>\u00b7 ${arr.length} file</small></summary>`;
+    for(const x of arr){
+      const d=new Date(x.t*1000);const p=n=>String(n).padStart(2,'0');
+      const ora=p(d.getHours())+':'+p(d.getMinutes())+(sec?':'+p(d.getSeconds()):'');
+      out+=`<div style="margin:8px 0;padding:8px;border:1px solid #e3e3e8;border-radius:8px;background:#fff"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><b>${ora}</b><span><a href="/media/${x.name}" download="${audNomeFile(x)}"><small>scarica</small></a> &nbsp;\u00b7&nbsp; <a href="#" onclick="audDel('${x.name}');return false" style="color:#c00"><small>cancella</small></a></span></div><audio controls preload="none" src="/media/${x.name}" style="width:100%"></audio></div>`;
+    }
+    out+=`</details>`;
+  }
+  return out;
+}
 async function audList(){
   const r=await fetch('/api/history?k='+T+(SID?('&sid='+enc(SID)):'')).then(x=>x.json()).catch(()=>({audio:[]}));
   const a=(r.audio||[]).slice().reverse();
-  q('#audhint').innerHTML='<small>'+(a.length?a.length+' registrazioni · dal piu recente':'nessuna registrazione per questo telefono')+'</small>';
-  q('#auds').innerHTML=a.slice(0,80).map(x=>{
-    const d=new Date(x.t*1000);
-    const giorno=d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'});
-    const ora=d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});
-    return `<div style="margin:10px 0;padding:8px;border:1px solid #e3e3e8;border-radius:8px;background:#fff">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-        <b>${giorno} ${ora}</b>
-        <span><a href="/media/${x.name}" download><small>scarica</small></a> &nbsp;·&nbsp; <a href="#" onclick="audDel('${x.name}');return false" style="color:#c00"><small>cancella</small></a></span></div>
-      <audio controls preload="none" src="/media/${x.name}" style="width:100%"></audio></div>`;
-  }).join('');
+  q('#audhint').innerHTML='<small>'+(a.length?a.length+' registrazioni \u00b7 cartelle per giorno \u00b7 dal piu recente':'nessuna registrazione per questo telefono')+'</small>';
+  q('#auds').innerHTML=audGiorni(a,200,false)||'<small>nessuna registrazione</small>';
 }
 async function audhList(){
   const r=await fetch('/api/history?k='+T+(SID?('&sid='+enc(SID)):'')).then(x=>x.json()).catch(()=>({audio:[]}));
   const a=(r.audio||[]).slice().reverse();
-  q('#audhhint').innerHTML='<small>'+(a.length?a.length+' registrazioni · dal piu recente':'nessuna registrazione')+'</small>';
-  q('#audhlist').innerHTML=a.slice(0,300).map(x=>{
-    const d=new Date(x.t*1000);
-    return `<div style="margin:10px 0;padding:10px;border:1px solid #e3e3e8;border-radius:8px;background:#fff">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-        <b>${d.toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</b>
-        <span><a href="/media/${x.name}" download>scarica</a>
-        &nbsp;·&nbsp; <a href="#" onclick="audDel('${x.name}');return false" style="color:#c00">cancella</a></span></div>
-      <audio controls preload="none" src="/media/${x.name}" style="width:100%"></audio></div>`;
-  }).join('')||'<small>nessuna registrazione</small>';
+  q('#audhhint').innerHTML='<small>'+(a.length?a.length+' registrazioni \u00b7 cartelle per giorno \u00b7 dal piu recente':'nessuna registrazione')+'</small>';
+  q('#audhlist').innerHTML=audGiorni(a,300,true)||'<small>nessuna registrazione</small>';
 }
 async function audDel(name){
   if(!confirm('Cancellare questa registrazione?')) return;
