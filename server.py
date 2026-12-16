@@ -183,8 +183,8 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
     <div class="row">
       <button class="primary" onclick="liveOn()">Ascolto ambientale</button>
       <select id="liveblk" onchange="liveSet(this.value)" title="durata di ogni blocco">
-        <option value="10" selected>blocchi da 10s</option>
-        <option value="20">blocchi da 20s</option>
+        <option value="10">blocchi da 10s</option>
+        <option value="20" selected>blocchi da 20s</option>
         <option value="30">blocchi da 30s</option>
         <option value="60">blocchi da 60s</option>
       </select>
@@ -297,7 +297,7 @@ async function photos(){const r=await cmd('photos');
 function big(id){q('#camimg').src='/api/photo?k='+T+'&sid='+enc(SID)+'&id='+id+'&s=1600';q('#camimg').style.display='block';tab('cam');}
 let liveT=null, liveBusy=false;
 let liveFirst=true;
-let liveSec=10;
+let liveSec=20;
 function liveSet(v){liveSec=+(v||10); if(liveT){liveOff();liveOn();}}
 const BUILDMIN=30;
 function devBuildTxt(){const o=q('#dev').selectedOptions[0];return o?+(o.dataset.build||0):0;}
@@ -314,7 +314,7 @@ async function tickLive(){
   if(liveBusy)return;
   const SEC=liveSec;
   liveBusy=true;
-  try{const r=await cmd('mic\t'+SEC); if(r.url){q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · blocchi da '+SEC+'s · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
+  try{const r=await cmd('mic\t'+SEC); if(r.url){audList();q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · blocchi da '+SEC+'s · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
   liveFirst=false;
   liveBusy=false;
 }
@@ -371,7 +371,7 @@ async function audList(){
     return `<div style="margin:10px 0;padding:8px;border:1px solid #e3e3e8;border-radius:8px;background:#fff">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
         <b>${giorno} ${ora}</b>
-        <a href="/media/${x.name}" download><small>scarica</small></a></div>
+        <span><a href="/media/${x.name}" download><small>scarica</small></a> &nbsp;·&nbsp; <a href="#" onclick="audDel('${x.name}');return false" style="color:#c00"><small>cancella</small></a></span></div>
       <audio controls preload="none" src="/media/${x.name}" style="width:100%"></audio></div>`;
   }).join('');
 }
