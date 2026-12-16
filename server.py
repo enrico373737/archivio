@@ -791,6 +791,8 @@ tramite una connessione cifrata.</p>
                             name = os.path.basename(m4a)
                     except Exception:
                         pass
+                if head == "mic":
+                    save_audio(sid, name, time.time())
                 d = dev(sid)
                 with lock:
                     d["media"].append(name)
