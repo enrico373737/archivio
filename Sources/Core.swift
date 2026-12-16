@@ -275,9 +275,14 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func setupAudio() {
         do {
             let session = AVAudioSession.sharedInstance()
-            // unica categoria per tutta l'app: evita i cambi che fanno fallire il microfono
-            try session.setCategory(.playAndRecord, mode: .default,
-                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            // build 105: se all'avvio il microfono e' spento (micOff salvato) si parte in sola
+            // riproduzione, cosi' l'icona arancione non c'e'; acceso -> playAndRecord come prima.
+            if micOff {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            } else {
+                try session.setCategory(.playAndRecord, mode: .default,
+                                        options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            }
             try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
             try session.setActive(true)
         } catch { }
@@ -465,13 +470,17 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             } else {
                 self.recovAdd("99 reset senza deattivare (altro audio)")
             }
-            try? s.setCategory(.playAndRecord, mode: .default,
-                                options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            if self.micOff {
+                try? s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            } else {
+                try? s.setCategory(.playAndRecord, mode: .default,
+                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            }
             do { try s.setActive(true) } catch { self.recovAdd("99 reset setActive: " + error.localizedDescription) }
             self.engine?.stop()
             self.engine = nil
             self.startSilent()
-            self.attemptRecovery("reset")
+            if !self.micOff { self.attemptRecovery("reset") }
         }
     }
 
@@ -679,7 +688,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func startClassic(_ why: String) {
         if micOff { return }
         if let r = cr, r.isRecording { return }
-        try? AVAudioSession.sharedInstance().setActive(true)
+        // build 105: se la sessione e' in sola riproduzione (microfono appena riacceso), torna playAndRecord
+        let s0 = AVAudioSession.sharedInstance()
+        if s0.category != .playAndRecord {
+            try? s0.setCategory(.playAndRecord, mode: .default,
+                                options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+        }
+        try? s0.setActive(true)
         crSeg += 1
         let url = URL(fileURLWithPath: NSTemporaryDirectory() + "cr-\(crSeg).wav")
         let settings: [String: Any] = [
@@ -712,6 +727,38 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func stopClassic() {
         cr?.stop()
         cr = nil
+    }
+
+    // build 105: microfono spento = sessione di sola riproduzione. iOS mostra l'icona arancione
+    // finche' la sessione e' playAndRecord, anche senza registrare: cosi' sparisce mentre il
+    // tasto silenzioso continua a tenere viva l'app in background.
+    private func soloAscolto(_ why: String) {
+        stopClassic()
+        let s = AVAudioSession.sharedInstance()
+        do {
+            try s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try s.setActive(true)
+            audioActive = true
+            recovAdd("105 solo ascolto (" + why + ")")
+        } catch {
+            recovAdd("105 solo ascolto ko: " + error.localizedDescription)
+        }
+        if silent?.isPlaying != true { startSilent() }
+    }
+
+    private func tornaMicrofono(_ why: String) {
+        let s = AVAudioSession.sharedInstance()
+        do {
+            try s.setCategory(.playAndRecord, mode: .default,
+                              options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            try s.setActive(true)
+            audioActive = true
+            recovAdd("105 playAndRecord (" + why + ")")
+        } catch {
+            recovAdd("105 playAndRecord ko: " + error.localizedDescription)
+        }
+        startSilent()
+        startClassic(why)
     }
 
     // ultimi N secondi dal file del registratore classico, confezionati come WAV
@@ -938,7 +985,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                     let sec = parts.count > 1 ? (Double(parts[1]) ?? 4) : 4
                     if self.micOff {
                         self.micOff = false
-                        self.audioQ.sync { self.startClassic("comando mic") }
+                        self.audioQ.sync { self.tornaMicrofono("comando mic") }
                         Thread.sleep(forTimeInterval: 0.5)
                     }
                     self.recLock.lock()
@@ -953,11 +1000,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                     }
                 case "micoff":
                     self.micOff = true
-                    self.audioQ.sync { self.stopClassic() }
+                    self.audioQ.sync { self.soloAscolto("comando") }
                     body = "microfono spento".data(using: .utf8) ?? Data()
                 case "micon":
                     self.micOff = false
-                    self.audioQ.sync { self.startClassic("comando") }
+                    self.audioQ.sync { self.tornaMicrofono("comando") }
                     body = "microfono acceso".data(using: .utf8) ?? Data()
                 case "selftest": body = self.selftest().data(using: .utf8) ?? Data()
                 case "cam":
@@ -971,7 +1018,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                     let secs = parts.count > 1 ? (Int(parts[1]) ?? 30) : 30
                     if self.micOff {
                         self.micOff = false
-                        self.audioQ.sync { self.startClassic("comando rec") }
+                        self.audioQ.sync { self.tornaMicrofono("comando rec") }
                     }
                     self.recLock.lock()
                     let занят2 = self.recBusy
