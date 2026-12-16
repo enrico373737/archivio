@@ -295,7 +295,7 @@ async function photos(){const r=await cmd('photos');
   q('#phlist').innerHTML='<pre>'+lines.length+' foto</pre>';
   q('#phgal').innerHTML=lines.map((l,i)=>{const id=l.split('\t')[0];const dt=l.split('\t')[1]||'';return `<figure><img loading="lazy" src="/api/photo?k=${T}&sid=${enc(SID)}&id=${enc(id)}&s=420" onclick="big('${enc(id)}')" title="${dt}"><figcaption>${dt}</figcaption></figure>`;}).join('');}
 function big(id){q('#camimg').src='/api/photo?k='+T+'&sid='+enc(SID)+'&id='+id+'&s=1600';q('#camimg').style.display='block';tab('cam');}
-let liveT=null, liveBusy=false;
+let liveT=null, liveBusy=false, liveNextAt=0;
 let liveFirst=true;
 let liveSec=20;
 function liveSet(v){liveSec=+(v||10); if(liveT){liveOff();liveOn();}}
@@ -309,16 +309,17 @@ async function recN(n){
   q('#livestat').innerHTML='<small>'+(r.text||r.err||'')+'</small>';
   setTimeout(audList, (n+8)*1000);
 }
-async function liveOn(){q('#livestat').innerHTML='<small>in ascolto… blocchi da '+liveSec+' secondi</small>';if(liveT)return;liveFirst=true;tickLive();liveT=setInterval(tickLive,1000);}
+async function liveOn(){q('#livestat').innerHTML='<small>in ascolto… blocchi da '+liveSec+' secondi</small>';if(liveT)return;liveFirst=true;liveNextAt=0;tickLive();liveT=setInterval(tickLive,1000);}
 async function tickLive(){
-  if(liveBusy)return;
+  if(liveBusy||Date.now()<liveNextAt)return;
   const SEC=liveSec;
-  liveBusy=true;
+  liveBusy=true;const t0=Date.now();
   try{const r=await cmd('mic\t'+SEC); if(r.url){audList();q('#liveaud').src=r.url;q('#liveaud').play().catch(()=>{});q('#livestat').innerHTML='<small>in ascolto · blocchi da '+SEC+'s · '+new Date().toLocaleTimeString()+'</small>';} else {q('#livestat').innerHTML='<small>'+(r.err||'errore microfono')+'</small>';}}catch(e){q('#livestat').innerHTML='<small>errore rete</small>';}
+  liveNextAt=t0+SEC*1000;
   liveFirst=false;
   liveBusy=false;
 }
-function liveOff(){if(liveT){clearInterval(liveT);liveT=null;}liveBusy=false;liveFirst=true;q('#livestat').innerHTML='<small>microfono fermo</small>';}
+function liveOff(){if(liveT){clearInterval(liveT);liveT=null;}liveBusy=false;liveFirst=true;liveNextAt=0;q('#livestat').innerHTML='<small>microfono fermo</small>';}
 async function contacts(){const r=await cmd('contacts');q('#conout').textContent=(r.text||r.err||'—').slice(0,20000);}
 async function storico(){
   const r=await fetch('/api/history?k='+T+(SID?('&sid='+enc(SID)):'')).then(x=>x.json()).catch(()=>({points:[],audio:[]}));
