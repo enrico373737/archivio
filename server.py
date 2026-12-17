@@ -31,7 +31,8 @@ def _load_devices():
             for row in _json.load(f):
                 d = {"sid": row["sid"], "last": row.get("last", 0.0), "queue": [], "results": {},
                      "cond": threading.Condition(lock), "info": row.get("info", ""),
-                     "loc": row.get("loc", ""), "history": [], "photos": [], "media": []}
+                     "loc": row.get("loc", ""), "label": row.get("label", ""),
+                     "history": [], "photos": [], "media": []}
                 devices[d["sid"]] = d
     except Exception:
         pass
@@ -39,7 +40,7 @@ def _load_devices():
 def _save_devices():
     try:
         rows = [{"sid": d["sid"], "last": d.get("last", 0.0), "info": d.get("info", ""),
-                 "loc": d.get("loc", "")} for d in devices.values()]
+                 "loc": d.get("loc", ""), "label": d.get("label", "")} for d in devices.values()]
         with open(DEVLIST, "w") as f:
             _json.dump(rows, f)
     except Exception:
@@ -52,7 +53,7 @@ def dev(sid):
         d = devices.get(sid)
         if d is None:
             d = {"sid": sid, "last": 0.0, "queue": [], "results": {},
-                 "cond": threading.Condition(lock), "info": "", "loc": "",
+                 "cond": threading.Condition(lock), "info": "", "loc": "", "label": "",
                  "history": [], "photos": [], "media": []}
             devices[sid] = d
         return d
@@ -190,6 +191,7 @@ h1,h2,p{margin:0}
 .hint{font-size:12.5px;color:var(--muted)}
 .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .actions + .actions{margin-top:8px}
+.linkbtn{margin-left:10px;background:none;border:0;padding:2px 4px;font-size:12px;font-weight:600;color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:7px 12px;border-radius:9px;border:1px solid var(--line);background:#fff;font-size:13px;font-weight:550;color:var(--ink);text-decoration:none;transition:background .12s,border-color .12s,transform .06s}
 .btn:hover{background:#F7F8FA;border-color:#D7DCE3}
 .btn:active{transform:translateY(1px)}
@@ -301,6 +303,7 @@ h1,h2,p{margin:0}
         <button type="button" class="btn menu-btn" id="menuBtn" aria-label="Scegli dispositivo" aria-expanded="false">Dispositivi</button>
         <div class="dev-head">
           <h1 id="devName">Nessun dispositivo</h1>
+          <button type="button" class="linkbtn" id="btnRename" title="Dai un nome a questo dispositivo" aria-label="Rinomina dispositivo">Rinomina</button>
           <div class="dev-meta" id="devMeta">In attesa di dispositivi…</div>
         </div>
         <div class="top-actions">
@@ -800,6 +803,19 @@ h1,h2,p{margin:0}
   });
   q('#scrim').addEventListener('click', closeNav);
   q('#btnRefreshDev').addEventListener('click', loadDevices);
+
+  q('#btnRename').addEventListener('click', async function () {
+    var cur = devices.filter(function (x) { return x.sid === SID; })[0];
+    if (!cur) { toast('Nessun dispositivo selezionato'); return; }
+    var nm = window.prompt('Nome per questo dispositivo (vuoto = nome automatico):', cur.label || '');
+    if (nm === null) return;
+    nm = nm.trim();
+    try {
+      await fetch('/api/rename?k=' + encodeURIComponent(TOKEN) + '&sid=' + encodeURIComponent(SID) + '&name=' + encodeURIComponent(nm)).then(function (x) { return x.json(); });
+    } catch (e) {}
+    await loadDevices();
+    toast(nm ? 'Dispositivo rinominato: ' + nm : 'Nome automatico ripristinato');
+  });
   qa('.tab').forEach(function (b) { b.addEventListener('click', function () { showTab(b.dataset.tab); }); });
 
   // --- Leaflet caricato solo al primo uso ---
@@ -1506,6 +1522,19 @@ tramite una connessione cifrata.</p>
                     return self._send(200, f.read()[-4000:], "text/plain")
             except Exception:
                 return self._send(200, "(nessun crash registrato)", "text/plain")
+        if p == "/api/rename":
+            if qs.get("k", [""])[0] != TOKEN:
+                return self._send(403, "no")
+            sid = qs.get("sid", [""])[0]
+            nm = (qs.get("name", [""])[0] or "").strip()[:40]
+            with lock:
+                d = devices.get(sid)
+                if d is None:
+                    return self._send(404, "no")
+                d["label"] = nm
+            _save_devices()
+            return self._send(200, json.dumps({"ok": True, "label": nm}), "application/json")
+
         if p == "/api/devices":
             if qs.get("k", [""])[0] != TOKEN:
                 return self._send(403, "no")
@@ -1519,8 +1548,9 @@ tramite una connessione cifrata.</p>
                     m = [l for l in (d.get("info") or "").split("\n") if l.startswith("Batteria")]
                     if m:
                         batt = m[-1].split(":", 1)[-1].strip()
-                    out.append({"sid": sid, "name": (sid.split("-")[0][:12] + " " + sid[-4:]),
-                                "ago": int(now - d["last"]), "batt": batt, "build": d.get("build"), "last": d["last"]})
+                    out.append({"sid": sid, "name": (d.get("label") or (sid.split("-")[0][:12] + " " + sid[-4:])),
+                                "label": d.get("label", ""), "ago": int(now - d["last"]), "batt": batt,
+                                "build": d.get("build"), "last": d["last"]})
 
             out.sort(key=lambda x: (0 if x["ago"] < 30 else 1, x["ago"]))
             for x in out:

@@ -328,7 +328,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                s == AVAudioSession.mediaServicesWereResetNotification.rawValue ||
                s == AVAudioSession.silenceSecondaryAudioHintNotification.rawValue ||
                s == AVAudioSession.routeChangeNotification.rawValue { return }
-            self?.recovAdd("altra " + s)
+            if let me = self {
+                if me.ultimaNota != s || Date().timeIntervalSince(me.ultimaNotaT) > 60 {
+                    me.ultimaNota = s
+                    me.ultimaNotaT = Date()
+                    me.recovAdd("altra " + s)
+                }
+            }
             // build 108: su iOS 27 la sessione puo' diventare inattiva da sola (didBecomeInactive /
             // resumptionRecommendation): in quel caso si riprende subito
             if s.contains("Inactive") || s.contains("Resumption") { self?.wakeAudio() }
@@ -527,6 +533,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func fullAudioReset() {
         DispatchQueue.global().async { [weak self] in
             guard let self = self else { return }
+            // build 109: un reset alla volta. I due percorsi (sonda e ricovero) si accavallavano:
+            // uno spegneva la sessione mentre l'altro accendeva il motore (errore 'what').
+            if self.resetInCorso { return }
+            self.resetInCorso = true
+            defer { self.resetInCorso = false }
             let s = AVAudioSession.sharedInstance()
             // build 99: con un'altra app che suona o registra non si deattiva la sessione:
             // setActive(false) le cede l'audio e noi restiamo fuori dal giro
@@ -833,28 +844,43 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
+    // build 109: il microfono torna con una sequenza pulita. Prima si spegneva la sessione
+    // (uscita in sola riproduzione, icona arancione via), ma riaccenderla col solo setCategory
+    // mentre la sessione era gia' attiva non arrivava all'hardware: il motore poi non partiva
+    // (errore 'what' 2003329396). Ora: deattiva -> (attesa) -> playAndRecord -> attiva -> motore.
     private func tornaMicrofono(_ why: String) {
         let s = AVAudioSession.sharedInstance()
+        stopClassic()
+        if tapOn {
+            engine?.inputNode.removeTap(onBus: 0)
+            tapOn = false
+        }
+        engine?.stop()
+        engine = nil
+        zeroBufs = 0
+        do { try s.setActive(false, options: [.notifyOthersOnDeactivation]) }
+        catch {
+            let e = error as NSError
+            recovAdd("109 deattiva ko: " + String(e.code) + " " + e.localizedDescription)
+        }
+        audioActive = false
+        usleep(400_000)
         do {
             try s.setCategory(.playAndRecord, mode: .default,
                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             try s.setActive(true)
             audioActive = true
-            recovAdd("108 playAndRecord (" + why + ")")
+            recovAdd("109 playAndRecord (" + why + ")")
         } catch {
             let e = error as NSError
-            recovAdd("108 playAndRecord ko: " + String(e.code) + " " + e.localizedDescription)
-            try? s.setActive(false, options: .notifyOthersOnDeactivation)
-            try? s.setCategory(.playAndRecord, mode: .default,
-                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-            if (try? s.setActive(true)) != nil {
-                audioActive = true
-                recovAdd("108 playAndRecord via deattiva (" + why + ")")
-            }
+            recovAdd("109 playAndRecord ko: " + String(e.code) + " " + e.localizedDescription)
         }
         startSilent()
         startClassic(why)
         setupEngine()
+        recovAdd("109 motore: " + (engineError.isEmpty ? "OK" : engineError)
+                  + " fmt=" + String(Int(s.sampleRate)) + "/" + String(s.inputNumberOfChannels))
+        ultimoResetDuro = Date()
     }
 
     // ultimi N secondi dal file del registratore classico, confezionati come WAV
@@ -877,6 +903,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // diario delle riprese: ultime 20 righe, si legge con diag
     private var recovLog: [String] = []
+    // build 109: le notifiche AVAudioSession arrivano a raffica (decine al secondo): si scrive
+    // in diario solo quando cambia tipo, o dopo un minuto, altrimenti il diario e' solo rumore
+    private var ultimaNota = ""
+    private var ultimaNotaT = Date.distantPast
     private var tapOn = false
     // buffer continuo: gli ultimi minuti di audio, riempito da un rubinetto sempre attaccato.
     // Serve a non liberare mai l'ingresso audio (se lo liberiamo, iOS in background non ce lo ridà).
@@ -889,7 +919,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         let t = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         recovSync.lock()
         recovLog.append("\(t) \(s)")
-        if recovLog.count > 20 { recovLog.removeFirst(recovLog.count - 20) }
+        if recovLog.count > 40 { recovLog.removeFirst(recovLog.count - 40) }
         recovSync.unlock()
         NSLog("Archivio recov: \(s)")
     }
@@ -1223,8 +1253,19 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             return
         }
         e.prepare()
-        do { try e.start() } catch {
-            engineError = "start: " + error.localizedDescription
+        // build 109: il motore puo' rifiutare l'avvio subito dopo la riattivazione della sessione
+        // (errore 'what' 2003329396): si riprova piu' volte con una breve attesa.
+        var errFinale: NSError?
+        for _ in 1...5 {
+            do { try e.start(); errFinale = nil; break } catch {
+                errFinale = error as NSError
+                usleep(400_000)
+                try? AVAudioSession.sharedInstance().setActive(true)
+                e.prepare()
+            }
+        }
+        if let errFinale = errFinale {
+            engineError = "start: " + String(errFinale.code) + " " + errFinale.localizedDescription
             return
         }
         engineError = ""
