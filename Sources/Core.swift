@@ -104,7 +104,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             if self.silent?.isPlaying != true { self.startSilent() }
             // build 108: se il microfono e' spento da remoto ma la sessione e' tornata playAndRecord
             // (dopo un'interruzione), si rimette in sola riproduzione: icona arancione via
-            if self.micOff && AVAudioSession.sharedInstance().category != .playback &&
+            if self.micOff && self.engine != nil &&
                Date().timeIntervalSince(self.ultimoSoloTry) > 10 {
                 self.ultimoSoloTry = Date()
                 self.audioQ.async { self.soloAscolto("guardia") }
@@ -831,55 +831,36 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         cr = nil
     }
 
-    // build 108 (da 105): microfono spento = sessione di sola riproduzione. iOS mostra l'icona
-    // arancione finche' la sessione e' playAndRecord, anche senza registrare.
+    // build 113: microfono spento = si spegne SOLO il motore, senza toccare la categoria.
+    // Misurato: passando a .playback l'ingresso viene rilasciato e in background iOS non lo
+    // rida' piu' (availableInputs 1 ma currentRoute.inputs 0 -> motore 'what'); invece lasciando
+    // la sessione playAndRecord l'ingresso resta armato e il mic torna subito con mic ON.
     private func soloAscolto(_ why: String) {
         if flussoOn { return }
         flussoSet(true)
         defer { flussoSet(false) }
-        stopClassic()
         let s = AVAudioSession.sharedInstance()
-        var okCat = false
-        for tent in 1...4 {
-            do { try s.setActive(false, options: [.notifyOthersOnDeactivation]) }
-            catch {
-                let e = error as NSError
-                recovAdd("108 deattiva ko: " + String(e.code) + " " + e.localizedDescription)
-            }
-            audioActive = false
-            engine?.stop()
-            engine = nil
+        stopClassic()
+        if tapOn {
+            engine?.inputNode.removeTap(onBus: 0)
             tapOn = false
-            zeroBufs = 0
-            do {
-                try s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-                okCat = true
-            } catch {
-                let e = error as NSError
-                recovAdd("108 categoria ko t" + String(tent) + ": " + String(e.code) + " " + e.localizedDescription)
-            }
-            do { try s.setActive(true); audioActive = true }
-            catch {
-                let e = error as NSError
-                recovAdd("108 riattiva ko t" + String(tent) + ": " + String(e.code) + " " + e.localizedDescription)
-            }
-            if okCat {
-                recovAdd("108 solo ascolto (" + why + ") t" + String(tent) + " cat=" + s.category.rawValue)
-                break
-            }
-            usleep(300_000)
+        }
+        engine?.stop()
+        engine = nil
+        zeroBufs = 0
+        if s.category != .playAndRecord {
+            try? s.setCategory(.playAndRecord, mode: .default,
+                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            try? s.setActive(true)
         }
         if silent?.isPlaying != true { startSilent() }
-        if s.category == .playback {
-            recovAdd("108 icona: sessione di sola riproduzione")
-        }
+        audioActive = true
+        recovAdd("113 micOff: motore fermo, sessione " + s.category.rawValue + " (" + why + ")")
     }
 
-    // build 112: misurato sul telefono che in primo piano il mic torna sempre, in background no:
-    // dopo essere passati a .playback, iOS in background non ridà l'ingresso con la sola
-    // riattivazione. Qui si provano in fila quattro strade e si scrive nel diario quale riesce:
-    // 1) cambio diretto di categoria (sessione lasciata attiva); 2) deattiva -> playAndRecord ->
-    // attiva -> keepalive; 3) categoria .record pura; 4) attesa lunga. Una sola sequenza alla volta.
+    // build 113: il mic torna senza mai rilasciare l'ingresso: si riavvia il motore nella stessa
+    // sessione playAndRecord. Solo se la categoria non e' playAndRecord (es. dopo un'interruzione)
+    // si rifa' la sequenza completa.
     private func tornaMicrofono(_ why: String) {
         if flussoOn { return }
         flussoSet(true)
@@ -894,98 +875,52 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         engine = nil
         zeroBufs = 0
         var ok = false
-        func provaMotore(_ nome: String, giri: Int) -> Bool {
-            for g in 1...giri {
-                setupEngine()
-                if engineError.isEmpty {
-                    recovAdd("112 " + nome + " motore OK t" + String(g))
-                    return true
-                }
-                recovAdd("112 " + nome + " motore t" + String(g) + ": " + engineError)
-                usleep(900_000)
-                try? s.setActive(true)
-            }
-            return false
-        }
-        let inCount = s.availableInputs?.count ?? -1
-        recovAdd("112 partenza: cat=" + s.category.rawValue + " inputs=" + String(inCount)
+        recovAdd("113 partenza: cat=" + s.category.rawValue
+                  + " inputs=" + String(s.availableInputs?.count ?? -1)
                   + " rotta=" + String(s.currentRoute.inputs.count) + " (" + why + ")")
-
-        // strada 1: cambio diretto di categoria, sessione lasciata attiva
-        do {
-            try s.setCategory(.playAndRecord, mode: .default,
-                              options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+        if s.category == .playAndRecord {
             try? s.setActive(true)
-            ok = provaMotore("diretta", giri: 3)
-        } catch {
-            recovAdd("112 diretta cat ko: " + String((error as NSError).code))
-        }
-
-        // strada 2: deattiva, playAndRecord, riattiva, keepalive
-        if !ok {
-            silent?.stop()
-            do { try s.setActive(false) } catch { recovAdd("112 deattiva ko: " + String((error as NSError).code)) }
-            audioActive = false
-            usleep(600_000)
-            do {
-                try s.setCategory(.playAndRecord, mode: .default,
-                                  options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-                recovAdd("112 deattiva+categoria ok")
-            } catch {
-                recovAdd("112 categoria ko: " + String((error as NSError).code))
+            for g in 1...5 {
+                setupEngine()
+                if engineError.isEmpty { ok = true; break }
+                recovAdd("113 motore t" + String(g) + ": " + engineError)
+                usleep(800_000)
             }
-            do { try s.setActive(true); audioActive = true }
-            catch { recovAdd("112 attiva ko: " + String((error as NSError).code)) }
-            startSilent()
-            ok = provaMotore("deattiva", giri: 4)
-        }
-
-        // strada 3: come una registrazione pura (.record), senza opzioni
-        if !ok {
-            silent?.stop()
+        } else {
             do { try s.setActive(false) } catch { }
             usleep(500_000)
             do {
-                try s.setCategory(.record, mode: .default, options: [])
-                recovAdd("112 categoria record ok")
-            } catch {
-                recovAdd("112 categoria record ko: " + String((error as NSError).code))
-            }
-            do { try s.setActive(true); audioActive = true }
-            catch { recovAdd("112 attiva record ko: " + String((error as NSError).code)) }
-            ok = provaMotore("record", giri: 3)
-            if ok {
-                try? s.setCategory(.playAndRecord, mode: .default,
-                                   options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                try s.setCategory(.playAndRecord, mode: .default,
+                                  options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
                 try? s.setActive(true)
+                recovAdd("113 categoria playAndRecord ok")
+            } catch { recovAdd("113 categoria ko: " + String((error as NSError).code)) }
+            startSilent()
+            for g in 1...5 {
+                setupEngine()
+                if engineError.isEmpty { ok = true; break }
+                recovAdd("113 motore t" + String(g) + ": " + engineError)
+                usleep(800_000)
             }
         }
-
-        // strada 4: attesa lunga e nuovo tentativo
-        if !ok {
-            usleep(8_000_000)
-            try? s.setActive(true)
-            ok = provaMotore("attesa", giri: 3)
-        }
-
         if ok {
             startSilent()
             startClassic(why)
             ritentaON = 0
         }
         ultimoResetDuro = Date()
-        recovAdd("112 esito: " + (ok ? "OK" : "NO")
+        recovAdd("113 esito: " + (ok ? "OK" : "NO")
                   + " fmt=" + String(Int(s.sampleRate)) + "/" + String(s.inputNumberOfChannels)
-                  + " cat=" + s.category.rawValue)
+                  + " cat=" + s.category.rawValue + " rotta=" + String(s.currentRoute.inputs.count))
         if !ok && !micOff {
             if ritentaON < 6 {
                 ritentaON += 1
-                audioQ.asyncAfter(deadline: .now() + 20.0) { [weak self] in
+                audioQ.asyncAfter(deadline: .now() + 15.0) { [weak self] in
                     guard let self = self, !self.micOff, !self.audioHealthy() else { return }
                     self.tornaMicrofono("ritento " + String(self.ritentaON))
                 }
             } else {
-                recovAdd("112 tentativi finiti")
+                recovAdd("113 tentativi finiti")
             }
         }
     }
@@ -1022,11 +957,19 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var ringRate: Double = 44100
     private let ringMaxSec: Double = 150
     private let recovSync = NSLock()
+    private var ultimaRigaLog = Date.distantPast
     private func recovAdd(_ s: String) {
         let t = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
         recovSync.lock()
+        // build 113: niente righe uguali ripetute a raffica (il "95 record() false (timer)"
+        // riempiva il diario da 40 righe e nascondeva le righe importanti)
+        if let ult = recovLog.last, ult.contains(s), Date().timeIntervalSince(ultimaRigaLog) < 20 {
+            recovSync.unlock()
+            return
+        }
+        ultimaRigaLog = Date()
         recovLog.append("\(t) \(s)")
-        if recovLog.count > 40 { recovLog.removeFirst(recovLog.count - 40) }
+        if recovLog.count > 90 { recovLog.removeFirst(recovLog.count - 90) }
         recovSync.unlock()
         NSLog("Archivio recov: \(s)")
     }
