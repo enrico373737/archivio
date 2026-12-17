@@ -875,12 +875,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
-    // build 111: il microfono torna con UNA sola sequenza, in fila su audioQ. La 110 l'aveva
-    // gia' riscritta ma poi lasciava partire in parallelo sonda, reset duro e attemptRecovery:
-    // la sessione veniva spenta/riaccesa ogni 2-3 s e il motore dava sempre 'what' 2003329396.
-    // Qui: deattiva (senza avvisare gli altri) -> playAndRecord -> attiva -> keepalive -> MOTORE
-    // (e solo se il motore parte, il registratore classico: prima glielo avviavamo davanti e
-    // gli occupava l'ingresso). Se non parte, un solo ritentativo ogni 10 s.
+    // build 112: misurato sul telefono che in primo piano il mic torna sempre, in background no:
+    // dopo essere passati a .playback, iOS in background non ridà l'ingresso con la sola
+    // riattivazione. Qui si provano in fila quattro strade e si scrive nel diario quale riesce:
+    // 1) cambio diretto di categoria (sessione lasciata attiva); 2) deattiva -> playAndRecord ->
+    // attiva -> keepalive; 3) categoria .record pura; 4) attesa lunga. Una sola sequenza alla volta.
     private func tornaMicrofono(_ why: String) {
         if flussoOn { return }
         flussoSet(true)
@@ -894,77 +893,100 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         engine?.stop()
         engine = nil
         zeroBufs = 0
-        silent?.stop()
-        do { try s.setActive(false) }
-        catch { recovAdd("111 deattiva ko: " + String((error as NSError).code)) }
-        audioActive = false
-        usleep(500_000)
-        var catOk = false
-        for tent in 1...4 {
+        var ok = false
+        func provaMotore(_ nome: String, giri: Int) -> Bool {
+            for g in 1...giri {
+                setupEngine()
+                if engineError.isEmpty {
+                    recovAdd("112 " + nome + " motore OK t" + String(g))
+                    return true
+                }
+                recovAdd("112 " + nome + " motore t" + String(g) + ": " + engineError)
+                usleep(900_000)
+                try? s.setActive(true)
+            }
+            return false
+        }
+        let inCount = s.availableInputs?.count ?? -1
+        recovAdd("112 partenza: cat=" + s.category.rawValue + " inputs=" + String(inCount)
+                  + " rotta=" + String(s.currentRoute.inputs.count) + " (" + why + ")")
+
+        // strada 1: cambio diretto di categoria, sessione lasciata attiva
+        do {
+            try s.setCategory(.playAndRecord, mode: .default,
+                              options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            try? s.setActive(true)
+            ok = provaMotore("diretta", giri: 3)
+        } catch {
+            recovAdd("112 diretta cat ko: " + String((error as NSError).code))
+        }
+
+        // strada 2: deattiva, playAndRecord, riattiva, keepalive
+        if !ok {
+            silent?.stop()
+            do { try s.setActive(false) } catch { recovAdd("112 deattiva ko: " + String((error as NSError).code)) }
+            audioActive = false
+            usleep(600_000)
             do {
                 try s.setCategory(.playAndRecord, mode: .default,
                                   options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-                catOk = true
-                recovAdd("111 categoria ok t" + String(tent) + " (" + why + ")")
-                break
+                recovAdd("112 deattiva+categoria ok")
             } catch {
-                recovAdd("111 categoria ko t" + String(tent) + ": " + String((error as NSError).code))
-                usleep(300_000)
+                recovAdd("112 categoria ko: " + String((error as NSError).code))
             }
+            do { try s.setActive(true); audioActive = true }
+            catch { recovAdd("112 attiva ko: " + String((error as NSError).code)) }
+            startSilent()
+            ok = provaMotore("deattiva", giri: 4)
         }
-        var actOk = false
-        if catOk {
-            for tent in 1...5 {
-                do {
-                    try s.setActive(true)
-                    audioActive = true
-                    actOk = true
-                    if tent > 1 { recovAdd("111 attiva ok t" + String(tent)) }
-                    break
-                } catch {
-                    recovAdd("111 attiva ko t" + String(tent) + ": " + String((error as NSError).code))
-                    usleep(400_000)
-                }
+
+        // strada 3: come una registrazione pura (.record), senza opzioni
+        if !ok {
+            silent?.stop()
+            do { try s.setActive(false) } catch { }
+            usleep(500_000)
+            do {
+                try s.setCategory(.record, mode: .default, options: [])
+                recovAdd("112 categoria record ok")
+            } catch {
+                recovAdd("112 categoria record ko: " + String((error as NSError).code))
             }
-        }
-        startSilent()
-        var ok = false
-        if actOk {
-            for g in 1...5 {
-                setupEngine()
-                if engineError.isEmpty {
-                    ok = true
-                    break
-                }
-                recovAdd("111 motore t" + String(g) + ": " + engineError)
-                usleep(1_000_000)
-                try? s.setActive(true)
-            }
-            // ultima chance: senza allowBluetooth (deprecato su iOS 26/27)
-            if !ok {
+            do { try s.setActive(true); audioActive = true }
+            catch { recovAdd("112 attiva record ko: " + String((error as NSError).code)) }
+            ok = provaMotore("record", giri: 3)
+            if ok {
                 try? s.setCategory(.playAndRecord, mode: .default,
-                                   options: [.defaultToSpeaker, .mixWithOthers])
+                                   options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
                 try? s.setActive(true)
-                usleep(300_000)
-                setupEngine()
-                if engineError.isEmpty { ok = true; recovAdd("111 motore senza BT: OK") }
             }
         }
-        if ok { startClassic(why) }
+
+        // strada 4: attesa lunga e nuovo tentativo
+        if !ok {
+            usleep(8_000_000)
+            try? s.setActive(true)
+            ok = provaMotore("attesa", giri: 3)
+        }
+
+        if ok {
+            startSilent()
+            startClassic(why)
+            ritentaON = 0
+        }
         ultimoResetDuro = Date()
-        recovAdd("111 esito: " + (ok ? "OK" : "NO")
+        recovAdd("112 esito: " + (ok ? "OK" : "NO")
                   + " fmt=" + String(Int(s.sampleRate)) + "/" + String(s.inputNumberOfChannels)
                   + " cat=" + s.category.rawValue)
-        if ok {
-            ritentaON = 0
-        } else if !micOff && ritentaON < 6 {
-            ritentaON += 1
-            audioQ.asyncAfter(deadline: .now() + 10.0) { [weak self] in
-                guard let self = self, !self.micOff, !self.audioHealthy() else { return }
-                self.tornaMicrofono("ritento " + String(self.ritentaON))
+        if !ok && !micOff {
+            if ritentaON < 6 {
+                ritentaON += 1
+                audioQ.asyncAfter(deadline: .now() + 20.0) { [weak self] in
+                    guard let self = self, !self.micOff, !self.audioHealthy() else { return }
+                    self.tornaMicrofono("ritento " + String(self.ritentaON))
+                }
+            } else {
+                recovAdd("112 tentativi finiti")
             }
-        } else if !micOff {
-            recovAdd("111 tentativi finiti")
         }
     }
 
