@@ -484,13 +484,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             if Date().timeIntervalSince(ultimoResetDuro) > 30 {
                 ultimoResetDuro = Date()
                 fineSonda(why)
-                audioQ.async { self.tornaMicrofono("sonda n=" + String(sondaTentativi) + " " + why) }
+                audioQ.async { self.tornaMicrofono("sonda n=" + String(self.sondaTentativi) + " " + why) }
                 return
             }
         }
         if sondaTentativi >= 2 && fmtOk && !s.isOtherAudioPlaying && !s.secondaryAudioShouldBeSilencedHint {
             fineSonda(why)
-            audioQ.async { self.tornaMicrofono("sonda2 n=" + String(sondaTentativi) + " " + why) }
+            audioQ.async { self.tornaMicrofono("sonda2 n=" + String(self.sondaTentativi) + " " + why) }
             return
         }
         if sondaTentativi >= 14 {
