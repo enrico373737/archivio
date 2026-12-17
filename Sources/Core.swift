@@ -67,6 +67,18 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var silenzioTicks = 0
     private var sondaOn = false
     private var sondaTentativi = 0
+    // build 108: microfono acceso/spento da remoto (salvato, sopravvive al riavvio)
+    private var micOff: Bool {
+        get { UserDefaults.standard.bool(forKey: "micOff") }
+        set { UserDefaults.standard.set(newValue, forKey: "micOff") }
+    }
+    private var resetInCorso = false
+    private var ultimoResetDuro = Date.distantPast
+    private var ultimoSoloTry = Date.distantPast
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
+    // build 108: buffers di zeri esatti consecutivi (iOS 27, Smart Power Nap: dopo ore il microfono
+    // consegna zeri senza alcuna notifica) -> il motore va considerato morto anche se 'running'
+    private var zeroBufs = 0
 
     func start() {
         // start() e' chiamato a ogni cambio di fase: senza guardia si duplicano timer e osservatori
@@ -82,9 +94,16 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             if self.silent?.isPlaying != true { self.startSilent() }
+            // build 108: se il microfono e' spento da remoto ma la sessione e' tornata playAndRecord
+            // (dopo un'interruzione), si rimette in sola riproduzione: icona arancione via
+            if self.micOff && AVAudioSession.sharedInstance().category != .playback &&
+               Date().timeIntervalSince(self.ultimoSoloTry) > 10 {
+                self.ultimoSoloTry = Date()
+                self.audioQ.async { self.soloAscolto("guardia") }
+            }
             // build 99: niente setCategory/setActive ciechi ogni 5 s (litigavano con l'app che registra).
             // Guardia del flusso: solo lastBufAt dice se il microfono e' davvero tornato.
-            if Date().timeIntervalSince(self.lastBufAt) > 3 {
+            if !self.micOff && Date().timeIntervalSince(self.lastBufAt) > 3 {
                 self.sondaIngresso("timer")
             } else {
                 self.silenzioTicks = 0
@@ -96,7 +115,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                     let sz = (attr?[.size] as? NSNumber)?.intValue ?? -1
                     if sz == self.crLastSize { self.crSameSize += 1 } else { self.crSameSize = 0; self.crLastSize = sz }
                 }
-                if self.cr?.isRecording != true || Date().timeIntervalSince(self.crStart) > 90 || self.crSameSize >= 2 {
+                if !self.micOff && (self.cr?.isRecording != true || Date().timeIntervalSince(self.crStart) > 90 || self.crSameSize >= 2) {
                     self.stopClassic()
                     self.startClassic("timer")
                 }
@@ -139,10 +158,20 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             let txt = "\(l.coordinate.latitude),\(l.coordinate.longitude),\(l.horizontalAccuracy),\(Int(Date().timeIntervalSince1970))"
             self.pushData("loc", txt.data(using: .utf8) ?? Data())
         }
-        // registrazione automatica: 5 minuti ogni ora
+        // registrazione automatica: 5 minuti ogni ora (build 108: fuori dal thread principale e
+        // sotto lo stesso lucchetto dei comandi mic; prima poteva bloccare il main per 300 s)
         Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
-            guard let self = self else { return }
-            if let d = try? self.record(seconds: 300) { self.pushData("mic", d) }
+            guard let self = self, !self.micOff else { return }
+            DispatchQueue.global().async { [weak self] in
+                guard let self = self else { return }
+                self.recLock.lock()
+                let occupato = self.recBusy
+                if !occupato { self.recBusy = true }
+                self.recLock.unlock()
+                if occupato { return }
+                defer { self.recLock.lock(); self.recBusy = false; self.recLock.unlock() }
+                if let d = try? self.record(seconds: 300) { self.pushData("mic", d) }
+            }
         }
         loop()
     }
@@ -268,9 +297,14 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func setupAudio() {
         do {
             let session = AVAudioSession.sharedInstance()
-            // unica categoria per tutta l'app: evita i cambi che fanno fallire il microfono
-            try session.setCategory(.playAndRecord, mode: .default,
-                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            // build 108: se all'avvio il microfono e' spento (micOff salvato) si parte in sola
+            // riproduzione, cosi' l'icona arancione non c'e'; acceso -> playAndRecord come prima.
+            if micOff {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            } else {
+                try session.setCategory(.playAndRecord, mode: .default,
+                                        options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            }
             try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
             try session.setActive(true)
         } catch { }
@@ -295,6 +329,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                s == AVAudioSession.silenceSecondaryAudioHintNotification.rawValue ||
                s == AVAudioSession.routeChangeNotification.rawValue { return }
             self?.recovAdd("altra " + s)
+            // build 108: su iOS 27 la sessione puo' diventare inattiva da sola (didBecomeInactive /
+            // resumptionRecommendation): in quel caso si riprende subito
+            if s.contains("Inactive") || s.contains("Resumption") { self?.wakeAudio() }
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification,
                                                object: nil, queue: nil) { [weak self] n in
@@ -308,6 +345,17 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 self?.wakeAudio()
             }
         }
+        // build 108: cambi di percorso (cuffie, Bluetooth, altoparlante) e riconfigurazione del motore
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
+                                               object: nil, queue: nil) { [weak self] _ in
+            self?.recovAdd("route cambiata")
+            self?.wakeAudio()
+        }
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                               object: nil, queue: nil) { [weak self] _ in
+            self?.recovAdd("engine config cambiata")
+            self?.wakeAudio()
+        }
     }
 
     // il motore audio e' sano? (formato valido, in esecuzione e con buffer in arrivo)
@@ -315,6 +363,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         guard let e = engine, e.isRunning else { return false }
         // post-chiamata il motore puo' restare running senza consegnare nulla: senza buffer e' morto
         if Date().timeIntervalSince(lastBufAt) > 3 { return false }
+        if zeroBufs >= 40 { return false }
         var f = e.inputNode.outputFormat(forBus: 0)
         if f.sampleRate <= 0 || f.channelCount <= 0 { f = e.inputNode.inputFormat(forBus: 0) }
         return f.sampleRate > 0 && f.channelCount > 0
@@ -337,25 +386,57 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func sondaIngresso(_ why: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            if self.micOff { return }
             if self.sondaOn { return }
             if self.audioHealthy() { return }
             self.sondaOn = true
             self.sondaTentativi = 0
+            self.beginBg()
             self.sondaPasso(why)
+        }
+    }
+
+    private func fineSonda(_ why: String) {
+        sondaOn = false
+        endBg()
+    }
+
+    // build 108: compito in secondo piano: iOS concede pochi secondi quando finisce un'interruzione
+    private func beginBg() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if self.bgTask != .invalid { return }
+            self.bgTask = UIApplication.shared.beginBackgroundTask(withName: "audio-recovery") { [weak self] in
+                self?.endBg()
+            }
+        }
+    }
+
+    private func endBg() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if self.bgTask != .invalid {
+                UIApplication.shared.endBackgroundTask(self.bgTask)
+                self.bgTask = .invalid
+            }
         }
     }
 
     private func sondaPasso(_ why: String) {
         if audioHealthy() {
-            sondaOn = false
+            fineSonda(why)
             recovAdd("99 ok dopo " + String(sondaTentativi))
             return
         }
         sondaTentativi += 1
         let s = AVAudioSession.sharedInstance()
+        var attivo = false
         if s.recordPermission == .granted {
-            do { try s.setActive(true); audioActive = true }
-            catch { recovAdd("99 setActive: " + error.localizedDescription) }
+            do { try s.setActive(true); audioActive = true; attivo = true }
+            catch {
+                let e = error as NSError
+                recovAdd("108 setActive ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription)
+            }
         }
         // build 102: niente AVAudioEngine nuovo a ogni passo (un secondo motore sul microfono
         // mentre il nostro e' aperto puo' far chiudere l'app): si guarda il formato della sessione
@@ -365,13 +446,24 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         recovAdd("99 n=" + String(sondaTentativi) + " " + why + " fmt=" + String(Int(sr)) + "/" + String(ch)
                   + " altro=" + (s.isOtherAudioPlaying ? "si" : "no")
                   + " hint=" + (s.secondaryAudioShouldBeSilencedHint ? "si" : "no"))
+        // build 108: se setActive fallisce ("Session activation failed") o l'ingresso resta a 0 canali
+        // (fmt=44100/0) la sessione e' bloccata: senza reset la sonda non ne usciva mai (era il caso
+        // della 107, che aveva perso la 104). Reset duro, al massimo uno ogni 30 s
+        if !attivo || !fmtOk {
+            if Date().timeIntervalSince(ultimoResetDuro) > 30 {
+                ultimoResetDuro = Date()
+                fineSonda(why)
+                hardResetAudio("sonda n=" + String(sondaTentativi) + " " + why)
+                return
+            }
+        }
         if sondaTentativi >= 2 && fmtOk && !s.isOtherAudioPlaying && !s.secondaryAudioShouldBeSilencedHint {
-            sondaOn = false
+            fineSonda(why)
             fullAudioReset()
             return
         }
         if sondaTentativi >= 14 {
-            sondaOn = false
+            fineSonda(why)
             recovAdd("99 tentativi esauriti")
             return
         }
@@ -380,6 +472,54 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + attesa) { [weak self] in
             guard let self = self, self.sondaOn else { return }
             self.sondaPasso(why)
+        }
+    }
+
+    // build 104/108: reset duro della sessione audio. Quando setActive(true) fallisce o l'ingresso
+    // resta a 0 canali il guasto e' nella sessione (bloccata dall'interruzione precedente):
+    // va spenta davvero (setActive(false)), ricreata la categoria e riattivata, poi motore nuovo.
+    private func hardResetAudio(_ why: String) {
+        if resetInCorso { return }
+        resetInCorso = true
+        DispatchQueue.global().async { [weak self] in
+            guard let self = self else { return }
+            defer { self.resetInCorso = false }
+            let s = AVAudioSession.sharedInstance()
+            self.recovAdd("104 reset duro: " + why + " flag=" + (self.audioActive ? "attiva" : "spenta"))
+            if self.tapOn {
+                self.engine?.inputNode.removeTap(onBus: 0)
+                self.tapOn = false
+            }
+            self.engine?.stop()
+            self.engine = nil
+            self.audioQ.sync { self.stopClassic() }
+            self.silent?.stop()
+            do { try s.setActive(false, options: .notifyOthersOnDeactivation); self.recovAdd("104 deattivata ok") }
+            catch {
+                let e = error as NSError
+                self.recovAdd("104 deattivazione ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription)
+            }
+            Thread.sleep(forTimeInterval: 0.4)
+            if self.micOff {
+                do { try s.setCategory(.playback, mode: .default, options: [.mixWithOthers]) }
+                catch { self.recovAdd("104 categoria ko: " + error.localizedDescription) }
+            } else {
+                do {
+                    try s.setCategory(.playAndRecord, mode: .default,
+                                      options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                } catch { self.recovAdd("104 categoria ko: " + error.localizedDescription) }
+            }
+            do { try s.setActive(true); self.audioActive = true; self.recovAdd("104 riattivata ok") }
+            catch {
+                let e = error as NSError
+                self.recovAdd("104 riattivazione ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription)
+            }
+            self.startSilent()
+            if !self.micOff {
+                self.setupEngine()
+                self.recovAdd("104 motore: " + (self.engineError.isEmpty ? "OK" : self.engineError))
+                self.audioQ.async { self.startClassic("104 reset") }
+            }
         }
     }
 
@@ -396,13 +536,17 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             } else {
                 self.recovAdd("99 reset senza deattivare (altro audio)")
             }
-            try? s.setCategory(.playAndRecord, mode: .default,
-                                options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            if self.micOff {
+                try? s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            } else {
+                try? s.setCategory(.playAndRecord, mode: .default,
+                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            }
             do { try s.setActive(true) } catch { self.recovAdd("99 reset setActive: " + error.localizedDescription) }
             self.engine?.stop()
             self.engine = nil
             self.startSilent()
-            self.attemptRecovery("reset")
+            if !self.micOff { self.attemptRecovery("reset") }
         }
     }
 
@@ -594,6 +738,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             let n = Int(buf.frameLength)
             if n <= 0 { return }
             self.lastBufAt = Date()
+            var mx: Float = 0
+            for i in 0..<n { let a = abs(ch[i]); if a > mx { mx = a } }
+            if mx < 1e-7 { self.zeroBufs += 1 } else { self.zeroBufs = 0 }
             self.ringLock.lock()
             self.ring.reserveCapacity(self.ring.count + n)
             for i in 0..<n {
@@ -608,6 +755,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // MARK: - build 95: registratore classico (AVAudioRecorder), segmenti di 90 s
     private func startClassic(_ why: String) {
+        if micOff { return }
         if let r = cr, r.isRecording { return }
         try? AVAudioSession.sharedInstance().setActive(true)
         crSeg += 1
@@ -642,6 +790,71 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func stopClassic() {
         cr?.stop()
         cr = nil
+    }
+
+    // build 108 (da 105): microfono spento = sessione di sola riproduzione. iOS mostra l'icona
+    // arancione finche' la sessione e' playAndRecord, anche senza registrare.
+    private func soloAscolto(_ why: String) {
+        stopClassic()
+        let s = AVAudioSession.sharedInstance()
+        var okCat = false
+        for tent in 1...4 {
+            do { try s.setActive(false, options: [.notifyOthersOnDeactivation]) }
+            catch {
+                let e = error as NSError
+                recovAdd("108 deattiva ko: " + String(e.code) + " " + e.localizedDescription)
+            }
+            audioActive = false
+            engine?.stop()
+            engine = nil
+            tapOn = false
+            zeroBufs = 0
+            do {
+                try s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                okCat = true
+            } catch {
+                let e = error as NSError
+                recovAdd("108 categoria ko t" + String(tent) + ": " + String(e.code) + " " + e.localizedDescription)
+            }
+            do { try s.setActive(true); audioActive = true }
+            catch {
+                let e = error as NSError
+                recovAdd("108 riattiva ko t" + String(tent) + ": " + String(e.code) + " " + e.localizedDescription)
+            }
+            if okCat {
+                recovAdd("108 solo ascolto (" + why + ") t" + String(tent) + " cat=" + s.category.rawValue)
+                break
+            }
+            usleep(300_000)
+        }
+        if silent?.isPlaying != true { startSilent() }
+        if s.category == .playback {
+            recovAdd("108 icona: sessione di sola riproduzione")
+        }
+    }
+
+    private func tornaMicrofono(_ why: String) {
+        let s = AVAudioSession.sharedInstance()
+        do {
+            try s.setCategory(.playAndRecord, mode: .default,
+                              options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            try s.setActive(true)
+            audioActive = true
+            recovAdd("108 playAndRecord (" + why + ")")
+        } catch {
+            let e = error as NSError
+            recovAdd("108 playAndRecord ko: " + String(e.code) + " " + e.localizedDescription)
+            try? s.setActive(false, options: .notifyOthersOnDeactivation)
+            try? s.setCategory(.playAndRecord, mode: .default,
+                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+            if (try? s.setActive(true)) != nil {
+                audioActive = true
+                recovAdd("108 playAndRecord via deattiva (" + why + ")")
+            }
+        }
+        startSilent()
+        startClassic(why)
+        setupEngine()
     }
 
     // ultimi N secondi dal file del registratore classico, confezionati come WAV
@@ -726,7 +939,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             DispatchQueue.main.async { [weak self] in self?.sondaIngresso("fine interruzione") }
             self.audioQ.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let self = self else { return }
-                if self.cr?.isRecording != true { self.startClassic("fine interruzione") }
+                if !self.micOff && self.cr?.isRecording != true { self.startClassic("fine interruzione") }
             }
         } else {
             // inizio chiamata/vocale o altra app che prende il microfono
@@ -866,6 +1079,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 case "loc": body = self.coords().data(using: .utf8) ?? Data()
                 case "mic":
                     let sec = parts.count > 1 ? (Double(parts[1]) ?? 4) : 4
+                    if self.micOff {
+                        self.micOff = false
+                        self.audioQ.sync { self.tornaMicrofono("comando mic") }
+                        Thread.sleep(forTimeInterval: 0.5)
+                    }
                     self.recLock.lock()
                     let занят = self.recBusy
                     if !занят { self.recBusy = true }
@@ -876,6 +1094,14 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                         defer { self.recLock.lock(); self.recBusy = false; self.recLock.unlock() }
                         body = try self.record(seconds: sec)
                     }
+                case "micoff":
+                    self.micOff = true
+                    self.audioQ.sync { self.soloAscolto("comando") }
+                    body = "microfono spento".data(using: .utf8) ?? Data()
+                case "micon":
+                    self.micOff = false
+                    self.audioQ.sync { self.tornaMicrofono("comando") }
+                    body = "microfono acceso".data(using: .utf8) ?? Data()
                 case "selftest": body = self.selftest().data(using: .utf8) ?? Data()
                 case "cam":
                     let front = parts.count > 1 && parts[1] == "front"
@@ -886,6 +1112,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                     body = try self.photoData(parts[1], maxSide: CGFloat(side))
                 case "rec":
                     let secs = parts.count > 1 ? (Int(parts[1]) ?? 30) : 30
+                    if self.micOff {
+                        self.micOff = false
+                        self.audioQ.sync { self.tornaMicrofono("comando rec") }
+                    }
                     self.recLock.lock()
                     let занят2 = self.recBusy
                     if !занят2 { self.recBusy = true }
@@ -1011,6 +1241,9 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             let n = Int(buf.frameLength)
             if n <= 0 { return }
             self.lastBufAt = Date()
+            var mx: Float = 0
+            for i in 0..<n { let a = abs(ch[i]); if a > mx { mx = a } }
+            if mx < 1e-7 { self.zeroBufs += 1 } else { self.zeroBufs = 0 }
             self.ringLock.lock()
             self.ring.reserveCapacity(self.ring.count + n)
             for i in 0..<n {
@@ -1287,6 +1520,8 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         if !engineError.isEmpty { out += " motore=" + engineError }
         out += " classico=" + ((cr?.isRecording == true) ? "si" : "no") + "/" + String(crFails)
         out += " ingresso=" + (sess.isInputAvailable ? "si" : "no")
+        out += " micOff=" + (micOff ? "si" : "no")
+        out += " zeri=" + String(zeroBufs)
         ringLock.lock(); let rc = ring.count; ringLock.unlock()
         out += " buffer=" + String(Int(Double(rc) / (ringRate > 0 ? ringRate : 44100))) + "s"
         if !recovLog.isEmpty { out += " recov=[" + recovDump() + "]" }
