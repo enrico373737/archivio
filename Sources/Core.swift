@@ -328,11 +328,15 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                s == AVAudioSession.mediaServicesWereResetNotification.rawValue ||
                s == AVAudioSession.silenceSecondaryAudioHintNotification.rawValue ||
                s == AVAudioSession.routeChangeNotification.rawValue { return }
-            if let me = self {
-                if me.ultimaNota != s || Date().timeIntervalSince(me.ultimaNotaT) > 60 {
-                    me.ultimaNota = s
-                    me.ultimaNotaT = Date()
-                    me.recovAdd("altra " + s)
+            // build 110: si registrano solo le notifiche che contano (inattiva/ripresa);
+            // le altre riempivano il diario e nascondevano le righe 110.
+            if s.contains("Inactive") || s.contains("Resumption") {
+                if let me = self {
+                    if me.ultimaNota != s || Date().timeIntervalSince(me.ultimaNotaT) > 60 {
+                        me.ultimaNota = s
+                        me.ultimaNotaT = Date()
+                        me.recovAdd("altra " + s)
+                    }
                 }
             }
             // build 108: su iOS 27 la sessione puo' diventare inattiva da sola (didBecomeInactive /
@@ -500,7 +504,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             self.engine = nil
             self.audioQ.sync { self.stopClassic() }
             self.silent?.stop()
-            do { try s.setActive(false, options: .notifyOthersOnDeactivation); self.recovAdd("104 deattivata ok") }
+            do { try s.setActive(false); self.recovAdd("104 deattivata ok") }
             catch {
                 let e = error as NSError
                 self.recovAdd("104 deattivazione ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription)
@@ -858,29 +862,75 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         engine?.stop()
         engine = nil
         zeroBufs = 0
-        do { try s.setActive(false, options: [.notifyOthersOnDeactivation]) }
-        catch {
-            let e = error as NSError
-            recovAdd("109 deattiva ko: " + String(e.code) + " " + e.localizedDescription)
-        }
-        audioActive = false
-        usleep(400_000)
+        // build 110: misurato che in background il passaggio playback -> playAndRecord falliva con
+        // OSStatus 560557684 ('!int') dopo setActive(false, .notifyOthersOnDeactivation): avvisare
+        // gli altri sveglia un'altra app e la sessione resta "interrotta". Qui si prova prima il
+        // cambio diretto, poi la deattivazione senza avviso, con giri e codici nel diario.
+        silent?.stop()
+        var catOk = false
         do {
             try s.setCategory(.playAndRecord, mode: .default,
                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-            try s.setActive(true)
-            audioActive = true
-            recovAdd("109 playAndRecord (" + why + ")")
+            catOk = true
+            recovAdd("110 cat diretta ok (" + why + ")")
         } catch {
             let e = error as NSError
-            recovAdd("109 playAndRecord ko: " + String(e.code) + " " + e.localizedDescription)
+            recovAdd("110 cat diretta ko: " + String(e.code))
+        }
+        if !catOk {
+            for tent in 1...4 {
+                do { try s.setActive(false) } catch { }
+                audioActive = false
+                usleep(UInt32(400_000 + 300_000 * (tent - 1)))
+                do {
+                    try s.setCategory(.playAndRecord, mode: .default,
+                                      options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                    catOk = true
+                    recovAdd("110 cat dopo deattiva t" + String(tent) + " ok")
+                    break
+                } catch {
+                    let e = error as NSError
+                    recovAdd("110 cat t" + String(tent) + " ko: " + String(e.code))
+                }
+            }
+        }
+        if catOk {
+            var actOk = false
+            for tent in 1...4 {
+                do {
+                    try s.setActive(true)
+                    audioActive = true
+                    actOk = true
+                    if tent > 1 { recovAdd("110 attiva t" + String(tent) + " ok") }
+                    break
+                } catch {
+                    let e = error as NSError
+                    recovAdd("110 attiva t" + String(tent) + " ko: " + String(e.code))
+                    usleep(500_000)
+                }
+            }
+            if !actOk { recovAdd("110 attiva ko finale") }
+        } else {
+            recovAdd("110 playAndRecord non impostata")
         }
         startSilent()
         startClassic(why)
         setupEngine()
-        recovAdd("109 motore: " + (engineError.isEmpty ? "OK" : engineError)
+        recovAdd("110 motore: " + (engineError.isEmpty ? "OK" : engineError)
                   + " fmt=" + String(Int(s.sampleRate)) + "/" + String(s.inputNumberOfChannels))
         ultimoResetDuro = Date()
+        if !engineError.isEmpty { riprovaMicrofono(10) }
+    }
+
+    // build 110: se il motore non parte, si riprova ogni 3 s (max 10 giri) finche' il microfono
+    // deve stare acceso e non arriva audio.
+    private func riprovaMicrofono(_ giri: Int) {
+        guard giri > 0 else { return }
+        audioQ.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            guard let self = self, !self.micOff, !self.audioHealthy() else { return }
+            self.setupEngine()
+            if !self.engineError.isEmpty { self.riprovaMicrofono(giri - 1) }
+        }
     }
 
     // ultimi N secondi dal file del registratore classico, confezionati come WAV
