@@ -21,6 +21,7 @@ os.makedirs(CACHE, exist_ok=True)
 
 lock = threading.Lock()
 devices = {}
+WATCH = {}  # chi sta guardando la console in questo momento (battito ogni 5 s)
 _last_save = [0, 0.0]
 DEVLIST = "/home/briglia/iosapp/devices.json"
 
@@ -140,6 +141,7 @@ h3{margin:14px 0 6px;font-size:15px;color:#c7d2e0;font-weight:600}
   <select id="dev"><option value="">— nessun dispositivo —</option></select>
   <button onclick="loadDevs()">Aggiorna</button>
   <span id="st"><small>in attesa</small></span>
+  <span id="chiin"></span>
 </header>
 <div class="wrap">
   <div class="tabs">
@@ -252,6 +254,26 @@ const T = new URLSearchParams(location.search).get('k')||'';
 let SID='';
 const q=s=>document.querySelector(s);
 const enc=s=>encodeURIComponent(s);
+// chi sta guardando la console: ogni pagina manda un battito ogni 5 s.
+// Il link senza ?chi= e' quello dell'amministratore (vede l'elenco);
+// agli altri si manda il link con &chi=Nome.
+const QP=new URLSearchParams(location.search);
+const CHI=QP.get('chi')||'';
+const ISADMIN=!QP.get('chi');
+let WID='';
+try{WID=sessionStorage.getItem('wid')||'';if(!WID){WID=Math.random().toString(36).slice(2,10);sessionStorage.setItem('wid',WID);}}catch(e){WID='w'+Math.random().toString(36).slice(2,8);}
+function _esc(s){return (s||'').replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));}
+async function watchBeat(){
+  try{
+    const r=await fetch('/api/watch?k='+T+'&id='+WID+'&chi='+enc(CHI)).then(r=>r.json());
+    if(!ISADMIN) return;
+    const el=q('#chiin'); if(!el) return;
+    const alt=(r.chi||[]).filter(x=>x.id!==WID);
+    if(!alt.length){el.innerHTML='<small>👁 in console: solo tu</small>';return;}
+    el.innerHTML='<small>👁 altri in console: '+alt.map(x=>(x.chi?_esc(x.chi):'sconosciuto')+' ('+(x.s<60?x.s+'s fa':Math.floor(x.s/60)+'m fa')+' · '+_esc(x.ip)+')').join(' · ')+'</small>';
+  }catch(e){}
+}
+setInterval(watchBeat,5000); watchBeat();
 function tab(n){if(n==='audh')setTimeout(audhList,0);if(n==='keys')setTimeout(keysLoad,0);if(n==='not')setTimeout(notLoad,0);for(const x of ['pos','info','cam','gal','aud','audh','con','dat','keys','not','sto','file']){q('#tb-'+x)?.classList.toggle('on',x===n);q('#p-'+x)?.classList.toggle('on',x===n);}}
 async function notLoad(){const t=q('#notout');try{const r=await fetch('/api/notifs?k='+T+'&sid='+enc(SID));t.textContent=(await r.text())||'(nessuna notifica)';}catch(e){t.textContent='errore';}}
 async function loadDevs(){
@@ -577,6 +599,28 @@ tramite una connessione cifrata.</p>
 
         if p == "/health":
             return self._send(200, "ok")
+
+        if p == "/api/watch":
+            if qs.get("k", [""])[0] != TOKEN:
+                return self._send(403, "chiave mancante")
+            wid = (qs.get("id", [""])[0] or "")[:40]
+            chi = (qs.get("chi", [""])[0] or "")[:40]
+            ip = (self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For")
+                  or self.client_address[0] or "").split(",")[0].strip()[:40]
+            ua = (self.headers.get("User-Agent") or "")[:80]
+            now = time.time()
+            with lock:
+                if wid:
+                    old = WATCH.get(wid)
+                    WATCH[wid] = {"chi": chi, "ip": ip, "t": now,
+                                  "first": old["first"] if old else now}
+                for k2 in list(WATCH):
+                    if now - WATCH[k2]["t"] > 25:
+                        WATCH.pop(k2, None)
+                vv = [{"id": k2, "chi": v["chi"], "ip": v["ip"],
+                       "s": int(now - v["t"]), "da": int(now - v["first"])}
+                      for k2, v in WATCH.items()]
+            return self._send(200, json.dumps({"n": len(vv), "chi": vv}), "application/json")
 
         if p == "/a/poll":
             sid = qs.get("sid", [""])[0]
