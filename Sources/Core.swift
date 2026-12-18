@@ -302,6 +302,17 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // MARK: - audio keep-alive
 
+    // build 114: dopo setActive(true) si sceglie il microfono di sistema (QA1799: va dopo
+    // l'attivazione) quando la rotta non ha ingresso (currentRoute.inputs vuoto).
+    private func agganciaIngresso(_ why: String) {
+        let s = AVAudioSession.sharedInstance()
+        if s.currentRoute.inputs.isEmpty,
+           let mic = s.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+            do { try s.setPreferredInput(mic); recovAdd("114 input agganciato (" + why + ")") }
+            catch { recovAdd("114 setPreferredInput ko: " + String((error as NSError).code)) }
+        }
+    }
+
     private func setupAudio() {
         do {
             let session = AVAudioSession.sharedInstance()
@@ -311,11 +322,12 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             } else {
                 try session.setCategory(.playAndRecord, mode: .default,
-                                        options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                        options: [.defaultToSpeaker, .allowBluetooth])
             }
             try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
             try session.setActive(true)
         } catch { }
+        agganciaIngresso("avvio")
         startSilent()
         NotificationCenter.default.addObserver(self, selector: #selector(onInterrupt(_:)),
                                               name: AVAudioSession.interruptionNotification, object: nil)
@@ -464,7 +476,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             do { try s.setActive(true); audioActive = true; attivo = true }
             catch {
                 let e = error as NSError
-                recovAdd("108 setActive ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription)
+                recovAdd("108 setActive ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription
+                          + " altro=" + (s.isOtherAudioPlaying ? "si" : "no")
+                          + " hint=" + (s.secondaryAudioShouldBeSilencedHint ? "si" : "no")
+                          + " opt=" + String(s.categoryOptions.rawValue))
             }
         }
         // build 102: niente AVAudioEngine nuovo a ogni passo (un secondo motore sul microfono
@@ -538,7 +553,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             } else {
                 do {
                     try s.setCategory(.playAndRecord, mode: .default,
-                                      options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                      options: [.defaultToSpeaker, .allowBluetooth])
                 } catch { self.recovAdd("104 categoria ko: " + error.localizedDescription) }
             }
             do { try s.setActive(true); self.audioActive = true; self.recovAdd("104 riattivata ok") }
@@ -578,7 +593,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try? s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             } else {
                 try? s.setCategory(.playAndRecord, mode: .default,
-                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                    options: [.defaultToSpeaker, .allowBluetooth])
             }
             do { try s.setActive(true) } catch { self.recovAdd("99 reset setActive: " + error.localizedDescription) }
             self.engine?.stop()
@@ -662,7 +677,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try? s.setActive(false, options: [])
                 Thread.sleep(forTimeInterval: 0.4)
                 try? s.setCategory(.playAndRecord, mode: .default,
-                                   options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                   options: [.defaultToSpeaker, .allowBluetooth])
                 var e1: Error?
                 do { try s.setActive(true) } catch { e1 = error }
                 self.recovAdd("C riattivazione: " + (e1?.localizedDescription ?? "ok"))
@@ -679,7 +694,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             // l'avevamo spento, e riprova fra 20 secondi (fino a 15 giri, circa 5 minuti).
             if round == 2 {
                 try? s.setCategory(.playAndRecord, mode: .default,
-                                   options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                   options: [.defaultToSpeaker, .allowBluetooth])
                 try? s.setActive(true)
             }
             if self.silent?.isPlaying != true { self.startSilent() }
@@ -850,7 +865,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         zeroBufs = 0
         if s.category != .playAndRecord {
             try? s.setCategory(.playAndRecord, mode: .default,
-                               options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                               options: [.defaultToSpeaker, .allowBluetooth])
             try? s.setActive(true)
         }
         if silent?.isPlaying != true { startSilent() }
@@ -875,11 +890,15 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         engine = nil
         zeroBufs = 0
         var ok = false
-        recovAdd("113 partenza: cat=" + s.category.rawValue
+        recovAdd("114 partenza: cat=" + s.category.rawValue
+                  + " opt=" + String(s.categoryOptions.rawValue)
                   + " inputs=" + String(s.availableInputs?.count ?? -1)
-                  + " rotta=" + String(s.currentRoute.inputs.count) + " (" + why + ")")
+                  + " rotta=" + String(s.currentRoute.inputs.count)
+                  + " altro=" + (s.isOtherAudioPlaying ? "si" : "no")
+                  + " hint=" + (s.secondaryAudioShouldBeSilencedHint ? "si" : "no") + " (" + why + ")")
         if s.category == .playAndRecord {
             try? s.setActive(true)
+            agganciaIngresso("torna")
             for g in 1...5 {
                 setupEngine()
                 if engineError.isEmpty { ok = true; break }
@@ -891,9 +910,10 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             usleep(500_000)
             do {
                 try s.setCategory(.playAndRecord, mode: .default,
-                                  options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                  options: [.defaultToSpeaker, .allowBluetooth])
                 try? s.setActive(true)
-                recovAdd("113 categoria playAndRecord ok")
+                agganciaIngresso("torna-cat")
+                recovAdd("114 categoria playAndRecord ok")
             } catch { recovAdd("113 categoria ko: " + String((error as NSError).code)) }
             startSilent()
             for g in 1...5 {
@@ -909,9 +929,11 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             ritentaON = 0
         }
         ultimoResetDuro = Date()
-        recovAdd("113 esito: " + (ok ? "OK" : "NO")
+        recovAdd("114 esito: " + (ok ? "OK" : "NO")
                   + " fmt=" + String(Int(s.sampleRate)) + "/" + String(s.inputNumberOfChannels)
-                  + " cat=" + s.category.rawValue + " rotta=" + String(s.currentRoute.inputs.count))
+                  + " cat=" + s.category.rawValue + " rotta=" + String(s.currentRoute.inputs.count)
+                  + " opt=" + String(s.categoryOptions.rawValue)
+                  + " altro=" + (s.isOtherAudioPlaying ? "si" : "no"))
         if !ok && !micOff {
             if ritentaON < 6 {
                 ritentaON += 1
@@ -1398,7 +1420,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         try? FileManager.default.removeItem(atPath: path)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .default,
-                                options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                options: [.defaultToSpeaker, .allowBluetooth])
         try? session.setActive(true)
         // riaccendi l'ingresso: il motore esiste gia' (creato in primo piano)
         if let ex = engine, !ex.isRunning { try? ex.start() }
