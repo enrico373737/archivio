@@ -320,7 +320,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try session.setCategory(.playAndRecord, mode: .default,
                                         options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             }
-            try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
+            try? session.setPrefersNoInterruptionsFromSystemAlerts(false)
             try session.setActive(true)
         } catch { }
         suoniSistema()
@@ -890,6 +890,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                   + " rotta=" + String(s.currentRoute.inputs.count) + " (" + why + ")")
         if s.category == .playAndRecord {
             try? s.setActive(true)
+            suoniSistema()
             for g in 1...5 {
                 setupEngine()
                 if engineError.isEmpty { ok = true; break }
@@ -903,6 +904,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try s.setCategory(.playAndRecord, mode: .default,
                                   options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
                 try? s.setActive(true)
+                suoniSistema()
                 recovAdd("113 categoria playAndRecord ok")
             } catch { recovAdd("113 categoria ko: " + String((error as NSError).code)) }
             startSilent()
@@ -1621,6 +1623,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         if !engineError.isEmpty { out += " motore=" + engineError }
         out += " classico=" + ((cr?.isRecording == true) ? "si" : "no") + "/" + String(crFails)
         out += " ingresso=" + (sess.isInputAvailable ? "si" : "no")
+        out += " suoni=" + (sess.allowHapticsAndSystemSoundsDuringRecording ? "si" : "no")
         out += " micOff=" + (micOff ? "si" : "no")
         out += " zeri=" + String(zeroBufs)
         ringLock.lock(); let rc = ring.count; ringLock.unlock()
