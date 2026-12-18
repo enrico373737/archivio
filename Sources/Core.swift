@@ -302,6 +302,13 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // MARK: - audio keep-alive
 
+    // build 116: iOS, mentre un'app usa il microfono, mette a tacere di default i suoni di sistema
+    // e le vibrazioni. Questo li riattiva (WhatsApp ecc.) senza toccare categoria ne' attivazione.
+    private func suoniSistema() {
+        do { try AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true) }
+        catch { recovAdd("116 suoni sistema ko: " + String((error as NSError).code)) }
+    }
+
     private func setupAudio() {
         do {
             let session = AVAudioSession.sharedInstance()
@@ -316,6 +323,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
             try session.setActive(true)
         } catch { }
+        suoniSistema()
         startSilent()
         NotificationCenter.default.addObserver(self, selector: #selector(onInterrupt(_:)),
                                               name: AVAudioSession.interruptionNotification, object: nil)
@@ -461,7 +469,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         let s = AVAudioSession.sharedInstance()
         var attivo = false
         if s.recordPermission == .granted {
-            do { try s.setActive(true); audioActive = true; attivo = true }
+            do { try s.setActive(true); audioActive = true; attivo = true; suoniSistema() }
             catch {
                 let e = error as NSError
                 recovAdd("108 setActive ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription)
@@ -541,7 +549,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                                       options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
                 } catch { self.recovAdd("104 categoria ko: " + error.localizedDescription) }
             }
-            do { try s.setActive(true); self.audioActive = true; self.recovAdd("104 riattivata ok") }
+            do { try s.setActive(true); self.audioActive = true; self.recovAdd("104 riattivata ok"); self.suoniSistema() }
             catch {
                 let e = error as NSError
                 self.recovAdd("104 riattivazione ko: " + e.domain + " " + String(e.code) + " " + e.localizedDescription)
@@ -580,7 +588,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try? s.setCategory(.playAndRecord, mode: .default,
                                     options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             }
-            do { try s.setActive(true) } catch { self.recovAdd("99 reset setActive: " + error.localizedDescription) }
+            do { try s.setActive(true); self.suoniSistema() } catch { self.recovAdd("99 reset setActive: " + error.localizedDescription) }
             self.engine?.stop()
             self.engine = nil
             self.startSilent()
@@ -664,7 +672,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try? s.setCategory(.playAndRecord, mode: .default,
                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
                 var e1: Error?
-                do { try s.setActive(true) } catch { e1 = error }
+                do { try s.setActive(true); self.suoniSistema() } catch { e1 = error }
                 self.recovAdd("C riattivazione: " + (e1?.localizedDescription ?? "ok"))
                 self.startSilent()
                 self.engine = nil
@@ -681,6 +689,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
                 try? s.setCategory(.playAndRecord, mode: .default,
                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
                 try? s.setActive(true)
+                self.suoniSistema()
             }
             if self.silent?.isPlaying != true { self.startSilent() }
             if self.fixTries < 40 {
@@ -725,7 +734,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
             }
             self.engine?.stop()
             self.engine = nil
-            do { try AVAudioSession.sharedInstance().setActive(true) }
+            do { try AVAudioSession.sharedInstance().setActive(true); self.suoniSistema() }
             catch { self.recovAdd("setActive: " + error.localizedDescription) }
             self.tryOpen(turn: turn, tries: 0, reason: reason)
         }
@@ -740,6 +749,7 @@ final class Core: NSObject, ObservableObject, CLLocationManagerDelegate {
         if fmt.sampleRate <= 0 || fmt.channelCount <= 0 { fmt = input.inputFormat(forBus: 0) }
         if fmt.sampleRate <= 0 || fmt.channelCount <= 0 {
             try? s.setActive(true)
+            suoniSistema()
             if tries < 8 {
                 audioQ.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                     self?.tryOpen(turn: turn, tries: tries + 1, reason: reason)
