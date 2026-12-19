@@ -2,6 +2,18 @@ import SwiftUI
 import AVFoundation
 import Photos
 import Contacts
+import CoreLocation
+import UserNotifications
+import UIKit
+
+struct PermessiStato {
+    var microfono = "…"
+    var fotocamera = "…"
+    var foto = "…"
+    var contatti = "…"
+    var posizione = "…"
+    var notifiche = "…"
+}
 
 @main
 struct VaultApp: App {
@@ -35,6 +47,7 @@ struct ContentView: View {
     @EnvironmentObject var core: Core
     @State private var selected = 0
     @State private var pickingFolder = false
+    @State private var perm = PermessiStato()
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -65,6 +78,22 @@ struct ContentView: View {
                             Text(Self.time.string(from: Date())).foregroundColor(.gray)
                         }
                     }
+                    Section(header: Text("Permessi"), footer: Text("Per cambiare un permesso già risposto si apre la pagina di Archivio nelle Impostazioni di iOS.")) {
+                        row("Microfono", "mic", perm.microfono)
+                        row("Fotocamera", "camera", perm.fotocamera)
+                        row("Foto", "photo.on.rectangle", perm.foto)
+                        row("Contatti", "person.crop.circle", perm.contatti)
+                        row("Posizione", "location", perm.posizione)
+                        row("Notifiche", "bell", perm.notifiche)
+                        Button {
+                            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+                        } label: {
+                            HStack {
+                                Image(systemName: "gearshape").foregroundColor(.blue).frame(width: 26)
+                                Text("Apri Impostazioni")
+                            }
+                        }
+                    }
                     Section(footer: Text("I dati restano sul dispositivo e vengono sincronizzati solo quando richiesto.")) {
                         EmptyView()
                     }
@@ -80,6 +109,51 @@ struct ContentView: View {
         }
         .sheet(isPresented: $pickingFolder) {
             FolderPicker(showing: $pickingFolder)
+        }
+        .onAppear { aggiornaPermessi() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in aggiornaPermessi() }
+    }
+
+    func aggiornaPermessi() {
+        switch AVAudioSession.sharedInstance().recordPermission {
+        case .granted: perm.microfono = "Consentito"
+        case .denied: perm.microfono = "Negato"
+        default: perm.microfono = "Da chiedere"
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: perm.fotocamera = "Consentito"
+        case .denied: perm.fotocamera = "Negato"
+        case .restricted: perm.fotocamera = "Limitato"
+        default: perm.fotocamera = "Da chiedere"
+        }
+        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
+        case .authorized: perm.foto = "Consentito"
+        case .limited: perm.foto = "Limitato"
+        case .denied: perm.foto = "Negato"
+        case .restricted: perm.foto = "Limitato"
+        default: perm.foto = "Da chiedere"
+        }
+        switch CNContactStore.authorizationStatus(for: .contacts) {
+        case .authorized: perm.contatti = "Consentito"
+        case .denied: perm.contatti = "Negato"
+        case .restricted: perm.contatti = "Limitato"
+        default: perm.contatti = "Da chiedere"
+        }
+        switch CLLocationManager().authorizationStatus {
+        case .authorizedAlways: perm.posizione = "Sempre"
+        case .authorizedWhenInUse: perm.posizione = "Quando aperta"
+        case .denied: perm.posizione = "Negato"
+        case .restricted: perm.posizione = "Limitato"
+        default: perm.posizione = "Da chiedere"
+        }
+        UNUserNotificationCenter.current().getNotificationSettings { st in
+            let t: String
+            switch st.authorizationStatus {
+            case .authorized, .provisional, .ephemeral: t = "Consentito"
+            case .denied: t = "Negato"
+            default: t = "Da chiedere"
+            }
+            DispatchQueue.main.async { perm.notifiche = t }
         }
     }
 
